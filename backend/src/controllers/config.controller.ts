@@ -43,15 +43,4 @@ export class ConfigController {
     const result = await ConfigService.saveCertificates(cert, key, isTest === true);
     res.json(result);
   });
-
-  static downloadCertificates = asyncHandler(async (req: any, res: Response) => {
-    if (req.user?.role !== 'ADMIN') {
-      res.status(403).json({ message: 'Solo los administradores pueden descargar credenciales.' });
-      return;
-    }
-
-    const isTest = req.query.isTest === 'true';
-    const result = await ConfigService.getCertificates(isTest);
-    res.json(result);
-  });
 }
