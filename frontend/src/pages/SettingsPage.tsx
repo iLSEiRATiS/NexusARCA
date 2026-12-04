@@ -11,6 +11,7 @@ import {
   Receipt, 
   FileKey, 
   Upload, 
+  Download,
   Loader2,
   Calendar,
   MapPin,
@@ -48,6 +49,52 @@ const SettingsPage = () => {
   const [form, setForm] = useState<Partial<SystemConfig>>({});
   const [certFileName, setCertFileName] = useState<string>('');
   const [keyFileName, setKeyFileName] = useState<string>('');
+  const [isDownloadingCerts, setIsDownloadingCerts] = useState<boolean>(false);
+
+  const triggerTextFileDownload = (content: string, filename: string) => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadCertificates = async () => {
+    setIsDownloadingCerts(true);
+    try {
+      const isTest = !form.modo_produccion;
+      const res = await api.get('/config/certificates', { params: { isTest } });
+      const { cert, key, certFileName: crtName, keyFileName: kName } = res.data || {};
+
+      let downloaded = 0;
+      if (cert) {
+        triggerTextFileDownload(cert, crtName || (isTest ? 'cert_test.crt' : 'cert.crt'));
+        downloaded++;
+      }
+      if (key) {
+        setTimeout(() => {
+          triggerTextFileDownload(key, kName || (isTest ? 'key_test.key' : 'key.key'));
+        }, 250);
+        downloaded++;
+      }
+
+      if (downloaded > 0) {
+        toast.success(
+          `Descargando credenciales de ${isTest ? 'Homologación' : 'Producción'} (${downloaded} archivo${downloaded > 1 ? 's' : ''}).`
+        );
+      } else {
+        toast.error('No se encontraron archivos de credenciales en el servidor.');
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Error al descargar credenciales.');
+    } finally {
+      setIsDownloadingCerts(false);
+    }
+  };
 
   useEffect(() => {
     if (config) setForm(config);
@@ -347,10 +394,26 @@ const SettingsPage = () => {
 
             {/* Certificados */}
             <div className="pt-4 border-t border-slate-200 space-y-3">
-              <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                <FileKey size={12} className="text-blue-600" />
-                Certificados Digitales ({form.modo_produccion ? 'Producción' : 'Homologación'})
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                  <FileKey size={12} className="text-blue-600" />
+                  Certificados Digitales ({form.modo_produccion ? 'Producción' : 'Homologación'})
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadCertificates}
+                  disabled={isDownloadingCerts}
+                  className="inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-blue-600 px-3 py-1.5 rounded-sm text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {isDownloadingCerts ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Download size={12} />
+                  )}
+                  Descargar Credenciales
+                </button>
+              </div>
               
               <div key={form.modo_produccion ? 'prod' : 'test'} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-sm">

@@ -5,6 +5,7 @@ const router = Router();
 
 router.get('/', ConfigController.get);
 router.put('/', ConfigController.update);
+router.get('/certificates', ConfigController.downloadCertificates);
 router.post('/certificates', ConfigController.uploadCertificates);
 
 export default router;
