@@ -106,17 +106,20 @@ model Sale {
   percepciones_iva_ars   Decimal       @default(0)
   estado_factura         String        @default("PENDIENTE")
   tipo_comprobante       String        
-  nro_comprobante        String?       @unique
+  nro_comprobante        String?
   cae                    String?
   vto_cae                DateTime?
   fecha_vto_pago         DateTime?
   fecha_nota_credito     DateTime?
   cae_nota_credito       String?
+  vto_cae_nota_credito   DateTime?
   nro_comprobante_nc     String?
   
   items                  SaleItem[]
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
+
+  @@index([tipo_comprobante, nro_comprobante])
 }
 
 model SaleItem {
@@ -142,6 +145,7 @@ model Payment {
   nro_cheque       String?
   fecha_vto_cheque DateTime?
   caja             String?
+  split_interno_ars Decimal?
   fecha            DateTime   @default(now())
   createdAt        DateTime   @default(now())
 }

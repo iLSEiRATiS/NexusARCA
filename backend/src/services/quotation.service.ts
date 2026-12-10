@@ -55,14 +55,16 @@ export class QuotationService {
     });
   }
 
-  static async getAll(page: number = 1, limit: number = 50) {
-    const skip = (page - 1) * limit;
+  static async getAll(page: number = 1, limit: number = 500) {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(Math.max(1, limit), 5000);
+    const skip = (safePage - 1) * safeLimit;
     
     const [total, quotations] = await Promise.all([
       prisma.quotation.count(),
       prisma.quotation.findMany({
         skip,
-        take: limit,
+        take: safeLimit,
         include: { 
           client: true,
           items: true
@@ -75,9 +77,9 @@ export class QuotationService {
       data: quotations,
       meta: {
         total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit)
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.ceil(total / safeLimit)
       }
     };
   }
@@ -124,7 +126,8 @@ export class QuotationService {
         precio_unitario_usd: Number(item.precio_unitario_usd),
         iva_tasa: Number(item.iva_tasa)
       })),
-      tipo_comprobante: data.tipo_comprobante
+      tipo_comprobante: data.tipo_comprobante,
+      monto_interno: 0
     });
 
     await prisma.quotation.update({

@@ -1,5 +1,6 @@
 import prisma from '../config/prisma';
 import { AppError } from '../utils/AppError';
+import { AfipService } from './afip.service';
 
 export class ConfigService {
   /**
@@ -42,7 +43,7 @@ export class ConfigService {
       throw new AppError('El Punto de Venta debe estar entre 1 y 9999', 400);
     }
 
-    return await prisma.settings.upsert({
+    const updated = await prisma.settings.upsert({
       where: { id: 1 },
       update: data,
       create: {
@@ -57,6 +58,8 @@ export class ConfigService {
         modo_produccion: data.modo_produccion ?? false,
       },
     });
+    AfipService.resetInstance();
+    return updated;
   }
 
   /**
@@ -78,6 +81,9 @@ export class ConfigService {
 
     fs.writeFileSync(certPath, certText.trim(), 'utf8');
     fs.writeFileSync(keyPath, keyText.trim(), 'utf8');
+
+    // Invalidar instancia cacheada en memoria para cargar los nuevos certificados de inmediato
+    AfipService.resetInstance();
 
     return { success: true, message: isTest ? 'Certificados de prueba guardados correctamente' : 'Certificados de producción guardados correctamente' };
   }

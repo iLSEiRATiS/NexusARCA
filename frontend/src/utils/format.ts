@@ -101,3 +101,24 @@ export const formatArgDateTime = (
   return `${dateStr} ${timeStr} hs`;
 };
 
+/**
+ * Formatea una fecha calendario (como vto_cae o fecha_vto_pago) en DD/MM/AAAA
+ * sin que el huso horario UTC-3 la retroceda al día anterior cuando viene como YYYY-MM-DD o T00:00:00.000Z.
+ */
+export const formatCalendarDate = (dateVal: string | Date | undefined | null): string => {
+  if (!dateVal) return '—';
+  if (typeof dateVal === 'string') {
+    const trimmed = dateVal.trim();
+    const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T00:00:00(?:\.000)?Z$)/);
+    if (match) {
+      return `${Number(match[3])}/${Number(match[2])}/${match[1]}`;
+    }
+  }
+  const d = dateVal instanceof Date ? dateVal : new Date(dateVal);
+  if (isNaN(d.getTime())) return '—';
+  if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+    return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+  }
+  return d.toLocaleDateString('es-AR');
+};
+

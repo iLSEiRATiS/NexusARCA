@@ -6,7 +6,7 @@ export const createClientSchema = z.object({
     razon_social: z.string({ required_error: 'La razón social es requerida' }).min(3, 'La razón social debe tener al menos 3 caracteres'),
     cuit: z.string({ required_error: 'El CUIT o documento es requerido' })
       .transform((val) => val.replace(/[-\s.]/g, ''))
-      .refine((val) => val.length >= 1 && val.length <= 11, 'El CUIT o documento debe tener entre 1 y 11 dígitos'),
+      .refine((val) => /^\d{1,11}$/.test(val), 'El CUIT o documento debe contener solo números (hasta 11 dígitos)'),
     email: z.string().email('Email inválido').optional().or(z.literal('')).nullable(),
     direccion: z.string().optional().nullable(),
     condicion_iva: z.nativeEnum(CondicionIva).optional(),
@@ -26,7 +26,7 @@ export const updateClientSchema = z.object({
     razon_social: z.string().min(3, 'La razón social debe tener al menos 3 caracteres').optional(),
     cuit: z.string()
       .transform((val) => val.replace(/[-\s.]/g, ''))
-      .refine((val) => val.length >= 1 && val.length <= 11, 'El CUIT o documento debe tener entre 1 y 11 dígitos')
+      .refine((val) => /^\d{1,11}$/.test(val), 'El CUIT o documento debe contener solo números (hasta 11 dígitos)')
       .optional(),
     email: z.string().email('Email inválido').optional().or(z.literal('')).nullable(),
     direccion: z.string().optional().nullable(),

@@ -3,7 +3,7 @@ import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import { toast } from 'sonner';
 import api from './api';
-import { getLocalDateString, formatArgDateTime } from '../utils/format';
+import { getLocalDateString, formatArgDateTime, formatCalendarDate } from '../utils/format';
 
 // ─── TIPOS ───────────────────────────────────────────────────────────────────
 interface EmisorConfig {
@@ -55,22 +55,39 @@ const CONDICION_IVA_LABELS: Record<string, string> = {
 async function generateAfipQR(sale: any, emisor: EmisorConfig): Promise<string> {
   const cbte = CBTE_TIPO_MAP[sale.tipo_comprobante] || { numero: 6, letra: 'B' };
   const fecha = getLocalDateString(new Date(sale.fecha || sale.createdAt));
-  const caeNum = sale.cae ? sale.cae.replace('NC:', '') : '00000000000000';
+  const caeNum = sale.cae ? String(sale.cae).replace('NC:', '').trim() : '00000000000000';
+
+  const cleanEmisorCuit = String(emisor.cuit_emisor || '0').replace(/[-\s.]/g, '');
+  const cleanClientDoc = String(sale.client?.cuit || '').replace(/[-\s.]/g, '');
+  const parsedDocNro = cleanClientDoc && /^\d+$/.test(cleanClientDoc) ? parseInt(cleanClientDoc, 10) : 0;
+
+  let tipoDocRec = 80;
+  let nroDocRec = parsedDocNro;
+  if (sale.client?.condicion_iva === 'CONSUMIDOR_FINAL') {
+    if (!cleanClientDoc || cleanClientDoc === '0' || parsedDocNro === 0) {
+      tipoDocRec = 99;
+      nroDocRec = 0;
+    } else if (cleanClientDoc.length >= 7 && cleanClientDoc.length <= 8) {
+      tipoDocRec = 96; // DNI
+    } else {
+      tipoDocRec = 80; // CUIT / CUIL
+    }
+  }
 
   const qrData = {
     ver: 1,
     fecha,
-    cuit: parseInt(emisor.cuit_emisor.replace(/-/g, '')),
+    cuit: parseInt(cleanEmisorCuit, 10) || 0,
     ptoVta: emisor.punto_venta,
     tipoCmp: cbte.numero,
-    nroCmp: parseInt(sale.nro_comprobante || '1'),
+    nroCmp: parseInt(String(sale.nro_comprobante || '1').replace(/\D/g, '') || '1', 10),
     importe: parseFloat(Number(sale.monto_facturado_ars || sale.total_real_ars).toFixed(2)),
     moneda: 'PES',
     ctz: 1,
-    tipoDocRec: sale.client?.condicion_iva === 'CONSUMIDOR_FINAL' ? 99 : 80,
-    nroDocRec: parseInt((sale.client?.cuit || '0').replace(/-/g, '')),
+    tipoDocRec,
+    nroDocRec,
     tipoCodAut: 'E',
-    codAut: parseInt(caeNum),
+    codAut: parseInt(caeNum, 10) || 0,
   };
 
   const base64 = btoa(JSON.stringify(qrData));
@@ -79,7 +96,7 @@ async function generateAfipQR(sale: any, emisor: EmisorConfig): Promise<string> 
 }
 
 // ─── PDF DE PROFORMA (VENTAS NO FISCALES) ───────────────────────────────────
-const generateProformaPDF = (sale: any, _EMISOR: EmisorConfig) => {
+const generateProformaPDF = (sale: any) => {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pW = doc.internal.pageSize.width;
   const pH = doc.internal.pageSize.height;
@@ -241,7 +258,7 @@ export const generateSalePDF = async (sale: any) => {
     const caeReal = esCreditNote ? sale.cae.replace('NC:', '') : (sale.cae || '');
 
     if (!isFiscal) {
-      return generateProformaPDF(sale, EMISOR);
+      return generateProformaPDF(sale);
     }
 
     // ── ENCABEZADO: Tres columnas ────────────────────────────────────────────
@@ -341,7 +358,7 @@ export const generateSalePDF = async (sale: any) => {
       doc.setTextColor(0, 102, 0);
       doc.text(`CAE N°: ${caeReal}`, rightX, 51);
       if (sale.vto_cae) {
-        doc.text(`Vto. CAE: ${new Date(sale.vto_cae).toLocaleDateString('es-AR')}`, rightX, 57);
+        doc.text(`Vto. CAE: ${formatCalendarDate(sale.vto_cae)}`, rightX, 57);
       }
     } else {
       doc.setFont('helvetica', 'bold');
@@ -376,12 +393,12 @@ export const generateSalePDF = async (sale: any) => {
       const cantKg = Number(item.cantidad);
       const precioUnitArs = Number(item.precio_unitario_ars || 0);
       const subtotalNeto = precioUnitArs * cantKg;
-      const ivaRate = Number(item.iva_tasa || 21);
+      const ivaRate = Number(item.iva_tasa ?? 21);
       const ivaImporte = subtotalNeto * (ivaRate / 100);
       return [
         item.descripcion || 'Ítem',
         `${cantKg.toFixed(2)} KG`,
-        `${ivaRate.toFixed(0)}%`,
+        `${ivaRate % 1 === 0 ? ivaRate.toFixed(0) : ivaRate.toFixed(1)}%`,
         `$${precioUnitArs.toFixed(2)}`,
         `$${subtotalNeto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
         `$${ivaImporte.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
@@ -414,6 +431,7 @@ export const generateSalePDF = async (sale: any) => {
     });
 
     const finalY = (doc as any).lastAutoTable?.finalY || 140;
+    const footerY = pH - 42;
 
     // ── TOTALES ───────────────────────────────────────────────────────────
     const subtotal = Number(sale.subtotal_ars || 0);
@@ -423,7 +441,11 @@ export const generateSalePDF = async (sale: any) => {
     const cotizacion = Number(sale.cotizacion_dolar_usada || 1);
 
     const totalsX = pW - 10;
-    const totalsStartY = finalY + 6;
+    let totalsStartY = finalY + 6;
+    if (totalsStartY + 46 > footerY) {
+      doc.addPage();
+      totalsStartY = 20;
+    }
 
     doc.setDrawColor(200);
     doc.setLineWidth(0.2);
@@ -457,9 +479,7 @@ export const generateSalePDF = async (sale: any) => {
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(30);
-      const tzOffset = new Date().getTimezoneOffset() * 60000;
-      const vtoDate = new Date(new Date(sale.fecha_vto_pago).getTime() + tzOffset);
-      const vtoStr = vtoDate.toLocaleDateString('es-AR');
+      const vtoStr = formatCalendarDate(sale.fecha_vto_pago);
       doc.text(`Condición de Venta: Vence el ${vtoStr}`, 10, totalsStartY + 2);
     }
 
@@ -478,7 +498,6 @@ export const generateSalePDF = async (sale: any) => {
     }
 
     // ── SECCIÓN FISCAL INFERIOR: QR + CAE ─────────────────────────────────
-    const footerY = pH - 42;
     doc.setDrawColor(180);
     doc.setLineWidth(0.3);
     doc.line(10, footerY, pW - 10, footerY);
@@ -503,9 +522,7 @@ export const generateSalePDF = async (sale: any) => {
       doc.setTextColor(50, 50, 50);
       doc.text(`CAE N°: ${caeReal}`, 46, footerY + 17);
 
-      const vtoStr = sale.vto_cae
-        ? new Date(sale.vto_cae).toLocaleDateString('es-AR')
-        : '—';
+      const vtoStr = formatCalendarDate(sale.vto_cae);
       doc.text(`Fecha de Vto. del CAE: ${vtoStr}`, 46, footerY + 23);
       doc.text(`Tipo de Comprobante: ${cbte.descripcion} ${cbte.letra}`, 46, footerY + 29);
 
@@ -556,14 +573,14 @@ export const generateCreditNotePDF = async (sale: any) => {
 
     const EMISOR = await getEmisor();
 
-    // Construir un objeto sale-like que represente la NC
+    // Construir un objeto sale-like que represente la NC con su propia fecha real de emisión
     const creditNoteTipo = sale.tipo_comprobante === 'Factura A' ? 'Nota de Crédito A' : 'Nota de Crédito B';
     const saleNC = {
       ...sale,
       tipo_comprobante: creditNoteTipo,
       cae: sale.cae_nota_credito,
       nro_comprobante: sale.nro_comprobante_nc,
-      // Mantener los mismos importes ya que la NC cancela el total completo
+      fecha: sale.fecha_nota_credito || sale.fecha,
     };
 
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -696,12 +713,12 @@ export const generateCreditNotePDF = async (sale: any) => {
       const cantKg = Number(item.cantidad);
       const precioUnitArs = Number(item.precio_unitario_ars || 0);
       const subtotalNeto = precioUnitArs * cantKg;
-      const ivaRate = Number(item.iva_tasa || 21);
+      const ivaRate = Number(item.iva_tasa ?? 21);
       const ivaImporte = subtotalNeto * (ivaRate / 100);
       return [
         item.descripcion || 'Ítem',
         `${cantKg.toFixed(2)} KG`,
-        `${ivaRate.toFixed(0)}%`,
+        `${ivaRate % 1 === 0 ? ivaRate.toFixed(0) : ivaRate.toFixed(1)}%`,
         `$${precioUnitArs.toFixed(2)}`,
         `$${subtotalNeto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
         `$${ivaImporte.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
@@ -728,6 +745,7 @@ export const generateCreditNotePDF = async (sale: any) => {
     });
 
     const finalY = (doc as any).lastAutoTable?.finalY || 140;
+    const footerY = pH - 42;
 
     // ── TOTALES ─────────────────────────────────────────────────────────
     const subtotal = Number(sale.subtotal_ars || 0);
@@ -736,7 +754,11 @@ export const generateCreditNotePDF = async (sale: any) => {
     const total = Number(sale.monto_facturado_ars || sale.total_real_ars || 0);
 
     const totalsX = pW - 10;
-    const totalsStartY = finalY + 6;
+    let totalsStartY = finalY + 6;
+    if (totalsStartY + 46 > footerY) {
+      doc.addPage();
+      totalsStartY = 20;
+    }
 
     doc.setDrawColor(200);
     doc.setLineWidth(0.2);
@@ -762,7 +784,6 @@ export const generateCreditNotePDF = async (sale: any) => {
     doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 28, { align: 'right' });
 
     // ── SECCIÓN FISCAL: QR + CAE NC ─────────────────────────────────────
-    const footerY = pH - 42;
     doc.setDrawColor(180);
     doc.setLineWidth(0.3);
     doc.line(10, footerY, pW - 10, footerY);
@@ -777,17 +798,18 @@ export const generateCreditNotePDF = async (sale: any) => {
     doc.setFontSize(8);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(180, 0, 0);
-    doc.text('NOTA DE CRÉDITO AUTORIZADA POR AFIP / ARCA', 46, footerY + 10);
+    doc.text('NOTA DE CRÉDITO AUTORIZADA POR AFIP / ARCA', 46, footerY + 9);
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(50, 50, 50);
-    doc.text(`CAE N°: ${sale.cae_nota_credito}`, 46, footerY + 17);
-    doc.text(`Anula Comprobante: ${String(EMISOR.punto_venta).padStart(4,'0')}-${sale.nro_comprobante || 'N/A'}`, 46, footerY + 23);
-    doc.text(`Tipo NC: ${cbte.descripcion} ${cbte.letra}`, 46, footerY + 29);
+    const vtoNcLabel = sale.vto_cae_nota_credito ? `  |  Vto. CAE: ${formatCalendarDate(sale.vto_cae_nota_credito)}` : '';
+    doc.text(`CAE N°: ${sale.cae_nota_credito}${vtoNcLabel}`, 46, footerY + 16);
+    doc.text(`Anula Comprobante: ${String(EMISOR.punto_venta).padStart(4,'0')}-${sale.nro_comprobante || 'N/A'}`, 46, footerY + 22);
+    doc.text(`Tipo NC: ${cbte.descripcion} ${cbte.letra}`, 46, footerY + 28);
     doc.setFontSize(6.5);
     doc.setFont('helvetica', 'italic');
     doc.setTextColor(120);
-    doc.text('Consulte la validez en www.afip.gob.ar/fe/qr', 46, footerY + 35);
+    doc.text('Consulte la validez en www.afip.gob.ar/fe/qr', 46, footerY + 34);
 
     // Borde general
     doc.setDrawColor(160);
@@ -855,21 +877,21 @@ export const generateQuotationPDF = (quotation: any) => {
     doc.text(`Razón Social: ${quotation.client.razon_social || 'S/D'}`, 13, rY + 12);
     doc.text(`CUIT: ${quotation.client.cuit || 'S/D'}`, 13, rY + 17);
     doc.text(`Domicilio: ${quotation.client.direccion || 'No especificado'}`, 75, rY + 12);
-    doc.text(`Cond. IVA: ${quotation.client.condicion_iva?.replace(/_/g, ' ') || 'S/D'}`, 75, rY + 17);
 
-    // Items Table
+    // Items Table — Precio final con recargo interno incluido para cuadrar con Total sin exponer IVA
+    const cotizacion = Number(quotation.cotizacion_dolar_usada || 1);
     const tableRows = quotation.items.map((item: any) => {
       const cantKg = Number(item.cantidad);
-      const precioUsd = Number(item.precio_unitario_usd || 0);
-      const subtotalUsd = cantKg * precioUsd;
-      const cotizacion = Number(quotation.cotizacion_dolar_usada || 1);
-      const subtotalArs = subtotalUsd * cotizacion;
+      const ivaFactor = 1 + Number(item.iva_tasa ?? 21) / 100;
+      const precioUsdFinal = Number(item.precio_unitario_usd || 0) * ivaFactor;
+      const subtotalUsdFinal = cantKg * precioUsdFinal;
+      const subtotalArsFinal = subtotalUsdFinal * cotizacion;
       return [
         item.descripcion || 'Ítem',
         `${cantKg.toFixed(2)} KG`,
-        `USD ${precioUsd.toFixed(2)}`,
-        `USD ${subtotalUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
-        `$${subtotalArs.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
+        `USD ${precioUsdFinal.toFixed(2)}`,
+        `USD ${subtotalUsdFinal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `$${subtotalArsFinal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       ];
     });
 
@@ -891,12 +913,16 @@ export const generateQuotationPDF = (quotation: any) => {
     });
 
     const finalY = (doc as any).lastAutoTable?.finalY || 150;
-    const cotizacion = Number(quotation.cotizacion_dolar_usada || 1);
+    const footerY = pH - 22;
     const totalArs = Number(quotation.total_real_ars || 0);
     const totalUsd = totalArs / cotizacion;
 
     const totalsX = pW - 10;
-    const tY = finalY + 6;
+    let tY = finalY + 6;
+    if (tY + 32 > footerY) {
+      doc.addPage();
+      tY = 20;
+    }
 
     doc.setDrawColor(200);
     doc.rect(pW - 80, tY - 4, 70, 28);
@@ -905,7 +931,7 @@ export const generateQuotationPDF = (quotation: any) => {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(60, 60, 60);
     doc.text('TOTAL USD estimado:', totalsX - 68, tY + 3);
-    doc.text(`USD ${totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, totalsX, tY + 3, { align: 'right' });
+    doc.text(`USD ${totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, totalsX, tY + 3, { align: 'right' });
     doc.text(`Cotización: $${cotizacion.toFixed(2)}`, totalsX - 68, tY + 10);
 
     doc.line(pW - 80, tY + 13, pW - 10, tY + 13);
@@ -913,10 +939,9 @@ export const generateQuotationPDF = (quotation: any) => {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(20, 20, 20);
     doc.text('TOTAL ARS:', totalsX - 68, tY + 20);
-    doc.text(`$${totalArs.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, tY + 20, { align: 'right' });
+    doc.text(`$${totalArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, totalsX, tY + 20, { align: 'right' });
 
     // Footer
-    const footerY = pH - 22;
     doc.setLineWidth(0.2);
     doc.setDrawColor(180);
     doc.line(10, footerY, pW - 10, footerY);
@@ -935,7 +960,12 @@ export const generateQuotationPDF = (quotation: any) => {
 };
 
 // ─── ESTADO DE CUENTA ─────────────────────────────────────────────────────────
-export const generateAccountStatementPDF = (client: any, transactions: any[]) => {
+export const generateAccountStatementPDF = (
+  client: any,
+  transactions: any[],
+  options?: { showInternal?: boolean }
+) => {
+  const showInternal = options?.showInternal === true;
   const doc = new jsPDF();
   const pageWidth = doc.internal.pageSize.width;
 
@@ -971,26 +1001,43 @@ export const generateAccountStatementPDF = (client: any, transactions: any[]) =>
 
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(60, 60, 60);
-  doc.text('Saldo Fiscal (ARCA):', pageWidth - 85, 65);
-  doc.text(`$${Number(client.saldo_blanco || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, 65, { align: 'right' });
+  let summaryY = 65;
+  doc.text('Saldo Fiscal (ARCA):', pageWidth - 85, summaryY);
+  doc.text(`$${Number(client.saldo_blanco || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, summaryY, { align: 'right' });
+  summaryY += 6;
 
-  doc.text('Saldo Interno (Remitos):', pageWidth - 85, 71);
-  doc.text(`$${Number(client.saldo_interno || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, 71, { align: 'right' });
+  if (showInternal) {
+    doc.text('Saldo Interno (Remitos):', pageWidth - 85, summaryY);
+    doc.text(`$${Number(client.saldo_interno || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, summaryY, { align: 'right' });
+    summaryY += 6;
+  }
 
-  const favorAmt = Number(client.saldo_a_favor || 0);
+  const favorAmt = showInternal
+    ? Number(client.saldo_a_favor || 0)
+    : Number(client.saldo_a_favor_blanco ?? client.saldo_a_favor ?? 0);
   if (favorAmt > 0) {
-    doc.text('Saldo a Favor:', pageWidth - 85, 77);
-    doc.text(`$${favorAmt.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, 77, { align: 'right' });
+    doc.text('Saldo a Favor:', pageWidth - 85, summaryY);
+    doc.text(`$${favorAmt.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, summaryY, { align: 'right' });
   }
 
   const tableData = transactions.map(t => {
-    const isDebt = t.tipo === 'FACTURACIÓN' || (t.tipo === 'COBRO' && Number(t.monto_ars) < 0);
+    const isAFavor = t.tipo_original === 'A_FAVOR' || t.tipo === 'A_FAVOR';
+    const isAnulada = t.estado_factura === 'ANULADA';
+    const isDebt = !isAFavor && (t.tipo === 'FACTURACIÓN' || (t.tipo === 'COBRO' && Number(t.monto_ars) < 0));
     const concept = t.tipo === 'FACTURACIÓN'
-      ? `FACTURACIÓN #${String(t.id).padStart(5, '0')}`
-      : (t.referencia && t.referencia.trim() !== '' ? t.referencia : (isDebt ? 'CARGA DE DEUDA' : 'COBRO REGISTRADO'));
-    const detail = t.tipo_comprobante || (t.tipo === 'COBRO' ? (['SALDO_PREVIO', 'AJUSTE_SALDO'].includes(t.metodo_pago) ? (t.tipo_cuenta || t.tipo || 'AJUSTE') : t.metodo_pago) : '—');
-    const debe = isDebt ? `$${Math.abs(Number(t.total_real_ars || t.monto_ars)).toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : '—';
-    const haber = (!isDebt && t.tipo === 'COBRO') ? `$${Number(t.monto_ars).toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : '—';
+      ? `${t.tipo_comprobante || 'FACTURA'} ${t.nro_comprobante ? `N° ${t.nro_comprobante}` : `#${String(t.id).padStart(5, '0')}`}${isAnulada ? ' (ANULADA)' : ''}`
+      : (t.referencia && t.referencia.trim() !== '' ? t.referencia : (isAFavor ? 'SALDO A FAVOR' : isDebt ? 'CARGA DE DEUDA' : 'COBRO REGISTRADO'));
+    const detail = t.tipo_comprobante || (isAFavor ? 'CRÉDITO EN CUENTA' : t.tipo === 'COBRO' ? (['SALDO_PREVIO', 'AJUSTE_SALDO'].includes(t.metodo_pago) ? 'AJUSTE SALDO' : t.metodo_pago) : '—');
+    const debe = isAnulada
+      ? '$0,00 (NC)'
+      : isDebt
+        ? `$${Math.abs(Number(t.total_real_ars || t.monto_ars)).toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`
+        : '—';
+    const haber = (!isDebt && !isAFavor && t.tipo === 'COBRO')
+      ? `$${Number(t.monto_ars).toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`
+      : isAFavor
+        ? `${Number(t.monto_ars) < 0 ? '-' : '+'}$${Math.abs(Number(t.monto_ars)).toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})} (A Favor)`
+        : '—';
     
     return [
       formatArgDateTime(t.fecha, t.createdAt),

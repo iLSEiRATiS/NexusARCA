@@ -4,6 +4,7 @@ import fs from 'fs';
 import tls from 'tls';
 import { AppError } from '../utils/AppError';
 import prisma from '../config/prisma';
+import { getArgentinaDateCompact } from '../utils/format';
 
 // Ajuste para la conexión con servidores de AFIP antiguos en Node 18+
 tls.DEFAULT_CIPHERS = 'DEFAULT@SECLEVEL=0';
@@ -34,9 +35,19 @@ const IVA_TASA_TO_AFIP_ID: Record<number, number> = {
 export class AfipService {
   private static afip: any;
   private static currentMode: boolean | null = null;
+  private static currentCuit: string | null = null;
 
   /**
-   * Inicializa (o reinicializa si cambió el modo) la instancia de Afip.js
+   * Fuerza la recarga de certificados y configuración en la próxima operación fiscal.
+   */
+  static resetInstance() {
+    this.afip = null;
+    this.currentMode = null;
+    this.currentCuit = null;
+  }
+
+  /**
+   * Inicializa (o reinicializa si cambió el modo o CUIT) la instancia de Afip.js
    * leyendo configuración desde la base de datos.
    */
   private static async init() {
@@ -44,25 +55,43 @@ export class AfipService {
     const settings = await prisma.settings.findUnique({ where: { id: 1 } });
     const isProduction = settings?.modo_produccion ?? false;
 
-    // Reinicializar si cambió el modo de producción
-    if (this.afip && this.currentMode === isProduction) return;
-
     // En Producción se usa el CUIT configurado. En homologación SE DEBE usar el CUIT de prueba (20409318550).
-    const cuitDB = settings?.cuit_emisor?.replace(/[-\s]/g, '');
-    const CUIT = isProduction ? (cuitDB || process.env.AFIP_CUIT || '20106102741') : '20409318550';
-    const baseDir = process.env.PORTABLE_EXECUTABLE_DIR || process.cwd();
+    const cuitDB = settings?.cuit_emisor?.replace(/[-\s.]/g, '');
+    const CUIT = isProduction
+      ? (cuitDB && cuitDB !== '00000000000' ? cuitDB : process.env.AFIP_CUIT || '20106102741')
+      : '20409318550';
 
-    const certPath = path.join(baseDir, 'afip_res', isProduction ? 'cert.crt' : 'cert_test.crt');
-    const keyPath  = path.join(baseDir, 'afip_res', isProduction ? 'key.key'  : 'key_test.key');
+    // Reinicializar si cambió el modo de producción o el CUIT emisor
+    if (this.afip && this.currentMode === isProduction && this.currentCuit === CUIT) return;
+
+    const baseDir = process.env.PORTABLE_EXECUTABLE_DIR || process.cwd();
+    const afipResDir = path.join(baseDir, 'afip_res');
+
+    const resolveExisting = (candidates: string[]) => {
+      for (const name of candidates) {
+        const full = path.join(afipResDir, name);
+        if (fs.existsSync(full)) return full;
+      }
+      return path.join(afipResDir, candidates[0]);
+    };
+
+    const certPath = resolveExisting(isProduction ? ['cert.crt', 'cert_produccion.crt'] : ['cert_test.crt']);
+    const keyPath = resolveExisting(isProduction ? ['key.key', 'key_produccion.key'] : ['key_test.key']);
+    const ticketPath = path.join(afipResDir, 'tickets');
 
     try {
+      if (!fs.existsSync(ticketPath)) {
+        fs.mkdirSync(ticketPath, { recursive: true });
+      }
       this.afip = new Afip({
-        cuit: parseInt(CUIT),
+        cuit: parseInt(CUIT, 10),
         production: isProduction,
         cert: fs.readFileSync(certPath, 'utf8'),
-        key:  fs.readFileSync(keyPath,  'utf8')
+        key:  fs.readFileSync(keyPath,  'utf8'),
+        ticketPath,
       });
       this.currentMode = isProduction;
+      this.currentCuit = CUIT;
       console.log(`[AfipService] Inicializado en modo ${isProduction ? 'PRODUCCIÓN' : 'HOMOLOGACIÓN'} con CUIT: ${CUIT}`);
     } catch (err: any) {
       console.error(`Error cargando certificados AFIP (Producción: ${isProduction}):`, err.message);
@@ -108,17 +137,24 @@ export class AfipService {
       const lastVoucherData = await this.afip.electronicBillingService.getLastVoucher(puntoVenta, cbteTipo);
       const nextVoucher = (lastVoucherData.CbteNro || 0) + 1;
 
-      // [HM-1] CbteFch como string(8) formato yyyymmdd (manual pág. 27)
-      const now = new Date();
-      const date = now.toISOString().replace(/-/g, '').slice(0, 8);
+      // [HM-1] CbteFch como string(8) formato yyyymmdd en hora oficial de Argentina (manual pág. 27)
+      const date = getArgentinaDateCompact(new Date());
 
       // ── DocTipo / DocNro ──
+      const cleanDoc = String(sale.client?.cuit || '').replace(/[-\s.]/g, '');
+      const isCF = sale.client?.condicion_iva === 'CONSUMIDOR_FINAL';
       let docTipo = 80; // CUIT por defecto
-      let docNro = parseInt((sale.client?.cuit || '0').replace(/[-\s]/g, ''));
+      let docNro = cleanDoc && /^\d+$/.test(cleanDoc) ? parseInt(cleanDoc, 10) : 0;
 
-      if (sale.client?.condicion_iva === 'CONSUMIDOR_FINAL' && (!sale.client.cuit || sale.client.cuit === '0')) {
-        docTipo = 99;
-        docNro = 0;
+      if (isCF) {
+        if (!cleanDoc || cleanDoc === '0' || docNro === 0) {
+          docTipo = 99; // Sin identificar
+          docNro = 0;
+        } else if (cleanDoc.length >= 7 && cleanDoc.length <= 8) {
+          docTipo = 96; // DNI
+        } else {
+          docTipo = 80; // CUIT / CUIL (11 dígitos)
+        }
       }
 
       // [HC-6] Validación 10013: Para comprobantes clase A, DocTipo DEBE ser 80 (CUIT)
@@ -141,20 +177,24 @@ export class AfipService {
       
       if (sale.items && sale.items.length > 0) {
         for (const item of sale.items) {
-          const tasa = Number(item.iva_tasa);
-          if (tasa > 0) {
-            const afipId = IVA_TASA_TO_AFIP_ID[tasa] || 5;
-            if (!ivaGroup[afipId]) ivaGroup[afipId] = { base: 0, importe: 0 };
-            
-            ivaGroup[afipId].base += Number(item.precio_unitario_ars) * item.cantidad;
-            ivaGroup[afipId].importe += Number(item.iva_importe_ars) || (Number(item.precio_unitario_ars) * item.cantidad * (tasa / 100));
-          }
+          const tasa = Number(item.iva_tasa ?? 21);
+          const cant = Number(item.cantidad);
+          const unitArs = Number(item.precio_unitario_ars);
+          const baseItem = unitArs * cant;
+          const afipId = IVA_TASA_TO_AFIP_ID[tasa] ?? 5;
+
+          if (!ivaGroup[afipId]) ivaGroup[afipId] = { base: 0, importe: 0 };
+          ivaGroup[afipId].base += baseItem;
+          ivaGroup[afipId].importe +=
+            tasa === 0
+              ? 0
+              : Number(item.iva_importe_ars) || baseItem * (tasa / 100);
         }
         
         // val. 10022: El campo Id en AlicIVA no debe repetirse (ya agrupado)
         for (const id in ivaGroup) {
           ivaArray.push({
-            'Id': parseInt(id),
+            'Id': parseInt(id, 10),
             'BaseImp': this.round2(ivaGroup[id].base),
             'Importe': this.round2(ivaGroup[id].importe)
           });
@@ -169,14 +209,16 @@ export class AfipService {
       }
 
       // ── Tributos (val. 10024-10029) ──
-      const totalTributos = this.round2(Number(sale.percepciones_iibb_ars || 0) + Number(sale.percepciones_iva_ars || 0));
+      const percIIBB = this.round2(Number(sale.percepciones_iibb_ars || 0));
+      const percIVA = this.round2(Number(sale.percepciones_iva_ars || 0));
+      const totalTributos = this.round2(percIIBB + percIVA);
 
-      // ── [HC-5] ImpTotal = ImpTotConc + ImpNeto + ImpOpEx + ImpTrib + ImpIVA (val. 10048) ──
-      // Redondear cada componente individualmente ANTES de sumar para evitar error de punto flotante
+      // ── [HC-5] ImpTotal = ImpTotConc + ImpNeto + ImpOpEx + ImpTrib + ImpIVA (val. 10048, 10051, 10070) ──
+      // Derivar ImpNeto e ImpIVA de la suma exacta de AlicIVA redondeado para evitar diferencias de $0.01
       const impTotConc = 0;
-      const impNeto = this.round2(Number(sale.subtotal_ars));
+      const impNeto = this.round2(ivaArray.reduce((acc, row) => acc + row.BaseImp, 0));
       const impOpEx = 0;
-      const impIVA = this.round2(Number(sale.iva_ars));
+      const impIVA = this.round2(ivaArray.reduce((acc, row) => acc + row.Importe, 0));
       const impTrib = totalTributos;
       const impTotal = this.round2(impTotConc + impNeto + impOpEx + impTrib + impIVA);
 
@@ -220,22 +262,22 @@ export class AfipService {
       // ── Tributos array (val. 10024: Si ImpTrib > 0, Tributos es obligatorio) ──
       if (totalTributos > 0) {
         const tributosArray: Array<{ Id: number; Desc: string; BaseImp: number; Alic: number; Importe: number }> = [];
-        if (Number(sale.percepciones_iibb_ars) > 0) {
+        if (percIIBB > 0) {
           tributosArray.push({
             'Id': 2, 
             'Desc': 'Percepción IIBB',
             'BaseImp': impNeto,
-            'Alic': 0, 
-            'Importe': this.round2(Number(sale.percepciones_iibb_ars))
+            'Alic': impNeto > 0 ? this.round2((percIIBB / impNeto) * 100) : 0, 
+            'Importe': percIIBB
           });
         }
-        if (Number(sale.percepciones_iva_ars) > 0) {
+        if (percIVA > 0) {
           tributosArray.push({
             'Id': 1, 
             'Desc': 'Percepción IVA',
             'BaseImp': impNeto,
-            'Alic': 0,
-            'Importe': this.round2(Number(sale.percepciones_iva_ars))
+            'Alic': impNeto > 0 ? this.round2((percIVA / impNeto) * 100) : 0,
+            'Importe': percIVA
           });
         }
         data['Tributos'] = tributosArray;
@@ -246,16 +288,16 @@ export class AfipService {
         // Tipo del comprobante asociado: NC A (3) asocia Factura A (1), NC B (8) asocia Factura B (6)
         const tipoAsociado = cbteTipo === 3 ? 1 : 6;
 
-        // Formatear fecha del comprobante asociado como string(8) yyyymmdd
+        // Formatear fecha del comprobante asociado como string(8) yyyymmdd en hora Argentina
         let cbteFchAsoc: string | undefined;
         if (sale.fecha_comprobante_asociado) {
-          cbteFchAsoc = new Date(sale.fecha_comprobante_asociado).toISOString().replace(/-/g, '').slice(0, 8);
+          cbteFchAsoc = getArgentinaDateCompact(new Date(sale.fecha_comprobante_asociado));
         }
 
         const cbteAsoc: any = {
           'Tipo':   tipoAsociado,
           'PtoVta': puntoVenta,
-          'Nro':    parseInt(sale.comprobante_asociado),
+          'Nro':    parseInt(String(sale.comprobante_asociado), 10),
         };
 
         if (cbteFchAsoc) {

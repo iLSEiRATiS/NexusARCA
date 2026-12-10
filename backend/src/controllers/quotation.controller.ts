@@ -6,7 +6,7 @@ import { AppError } from '../utils/AppError';
 export class QuotationController {
   static getAll = asyncHandler(async (req: Request, res: Response) => {
     const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 50;
+    const limit = Number(req.query.limit) || 500;
     const result = await QuotationService.getAll(page, limit);
     res.json(result);
   });

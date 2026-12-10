@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import type { Client, ClientFormData } from '../../services/clientService';
 import { parseArgNumber } from '../../utils/format';
 import { X, User, Building2, Mail, Phone, MapPin, Hash, UserPlus, Pencil } from 'lucide-react';
+import { usePrivacy } from '../../context/PrivacyContext';
 
 interface ClientFormModalProps {
   isOpen: boolean;
+  embedded?: boolean;
   mode: 'create' | 'edit';
   initialData?: Client | null;
   onClose: () => void;
@@ -14,12 +16,14 @@ interface ClientFormModalProps {
 
 export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   isOpen,
+  embedded = false,
   mode,
   initialData,
   onClose,
   onSubmit,
   isPending,
 }) => {
+  const { isManagementUnlocked } = usePrivacy();
   const [formData, setFormData] = useState<ClientFormData>({
     razon_social: '',
     cuit: '',
@@ -83,7 +87,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
 
     if (mode === 'create') {
       const parsedBlanco = parseArgNumber(formData.saldo_blanco);
-      const parsedInterno = parseArgNumber(formData.saldo_interno);
+      const parsedInterno = isManagementUnlocked ? parseArgNumber(formData.saldo_interno) : 0;
       // En alta, si se ingresa deuda positiva, se guarda en negativo
       payload.saldo_blanco = parsedBlanco > 0 ? -parsedBlanco : parsedBlanco;
       payload.saldo_interno = parsedInterno > 0 ? -parsedInterno : parsedInterno;
@@ -93,30 +97,32 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 shadow-sm animate-fade-in">
+    <div className={embedded ? 'animate-fade-in' : 'bg-white border border-slate-200 shadow-sm animate-fade-in'}>
       {/* Header */}
-      <div className="bg-slate-900 px-6 sm:px-8 py-5 text-white flex justify-between items-center">
-        <div className="flex items-center gap-2.5">
-          {mode === 'create' ? (
-            <UserPlus size={18} className="text-blue-400" />
-          ) : (
-            <Pencil size={18} className="text-blue-400" />
-          )}
-          <h2 className="text-lg font-black uppercase tracking-wider">
-            {mode === 'create' ? 'Nuevo Cliente' : 'Editar Cliente'}
-          </h2>
+      {!embedded && (
+        <div className="bg-slate-900 px-6 sm:px-8 py-5 text-white flex justify-between items-center">
+          <div className="flex items-center gap-2.5">
+            {mode === 'create' ? (
+              <UserPlus size={18} className="text-blue-400" />
+            ) : (
+              <Pencil size={18} className="text-blue-400" />
+            )}
+            <h2 className="text-lg font-black uppercase tracking-wider">
+              {mode === 'create' ? 'Nuevo Cliente' : 'Editar Cliente'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
+          >
+            <X size={14} />
+            Cerrar y Volver
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
-        >
-          <X size={14} />
-          Cerrar y Volver
-        </button>
-      </div>
+      )}
 
-      <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-6 bg-slate-50/50">
+      <form onSubmit={handleSubmit} className={embedded ? 'space-y-6' : 'p-6 sm:p-8 space-y-6 bg-slate-50/50'}>
         {/* Sección: Datos Fiscales Principales */}
         <div className="bg-white p-5 border border-slate-200 space-y-4 shadow-sm">
           <span className="text-xs font-black text-slate-500 uppercase tracking-widest block border-b border-slate-100 pb-2">
@@ -163,10 +169,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               onChange={(e) => setFormData({ ...formData, condicion_iva: e.target.value })}
               className="w-full bg-slate-50 border border-slate-200 rounded-none px-3 py-2.5 font-bold text-slate-900 focus:border-blue-600 outline-none uppercase text-xs cursor-pointer"
             >
-              <option value="RESPONSABLE_INSCRIPTO">Responsable Inscripto (Emite Factura A / B)</option>
-              <option value="MONOTRIBUTO">Monotributista (Emite Factura B)</option>
+              <option value="RESPONSABLE_INSCRIPTO">Responsable Inscripto (Emite Factura A)</option>
+              <option value="MONOTRIBUTO">Monotributista (Emite Factura A)</option>
               <option value="CONSUMIDOR_FINAL">Consumidor Final (Emite Factura B)</option>
-              <option value="EXENTO">Exento</option>
+              <option value="EXENTO">Exento (Emite Factura B)</option>
             </select>
           </div>
         </div>
@@ -244,10 +250,10 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 Si el cliente arrastra saldo pendiente
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className={`grid grid-cols-1 ${isManagementUnlocked ? 'sm:grid-cols-2' : ''} gap-4`}>
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Saldo Blanco (Deuda fiscal en ARS)
+                  Deuda Fiscal Inicial (ARS)
                 </label>
                 <input
                   type="text"
@@ -257,37 +263,41 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                   placeholder="0.00"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Saldo Interno (Deuda remitos en ARS)
-                </label>
-                <input
-                  type="text"
-                  value={formData.saldo_interno}
-                  onChange={(e) => setFormData({ ...formData, saldo_interno: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-none px-3 py-2.5 font-bold text-slate-900 focus:border-blue-600 outline-none text-xs"
-                  placeholder="0.00"
-                />
-              </div>
+              {isManagementUnlocked && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Saldo Interno (Deuda remitos en ARS)
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.saldo_interno}
+                    onChange={(e) => setFormData({ ...formData, saldo_interno: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-none px-3 py-2.5 font-bold text-slate-900 focus:border-blue-600 outline-none text-xs"
+                    placeholder="0.00"
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {/* Botones de acción */}
         <div className="flex justify-end gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-6 py-3 border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
-          >
-            Cancelar y Volver
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-6 py-3 border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-sm rounded-lg transition-colors cursor-pointer"
+            >
+              Cancelar y Volver
+            </button>
+          )}
           <button
             type="submit"
             disabled={isPending}
-            className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-widest transition-all shadow-md shadow-blue-100 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="px-8 py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-base rounded-lg transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            {isPending ? 'Guardando...' : mode === 'create' ? 'Crear Cliente' : 'Actualizar Cliente'}
+            {isPending ? 'Guardando...' : mode === 'create' ? 'Crear Cliente' : 'Guardar Cambios'}
           </button>
         </div>
       </form>

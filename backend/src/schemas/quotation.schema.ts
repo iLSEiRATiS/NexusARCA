@@ -11,7 +11,7 @@ export const createQuotationSchema = z.object({
         iva_tasa: z.number({ required_error: 'La tasa de IVA es requerida' }).nonnegative()
       })
     ).min(1, 'La cotización debe tener al menos un producto'),
-    validez_dias: z.number().int().positive().optional().default(15),
+    validez_dias: z.number().int().nonnegative().optional().default(15),
   })
 });
 

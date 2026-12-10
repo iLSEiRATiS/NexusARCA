@@ -25,7 +25,7 @@ export const PrivacyProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Manejo de clics secretos (3 clics para activar con clave / 2 clics para volver a fiscal)
   const clickCountRef = React.useRef(0);
-  const clickTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  const clickTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleSecretClick = (e?: React.SyntheticEvent) => {
     if (e) {

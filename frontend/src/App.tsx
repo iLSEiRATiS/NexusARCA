@@ -1,16 +1,17 @@
 import { BrowserRouter, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { currencyService } from './services/currencyService';
-import Dashboard from './pages/Dashboard';
-import ClientsPage from './pages/ClientsPage';
-import NewSalePage from './pages/NewSalePage';
-import SalesPage from './pages/SalesPage';
-import QuotationsPage from './pages/QuotationsPage';
-import NewQuotationPage from './pages/NewQuotationPage';
-import LoginPage from './pages/LoginPage';
-import SettingsPage from './pages/SettingsPage';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const ClientsPage = lazy(() => import('./pages/ClientsPage'));
+const NewSalePage = lazy(() => import('./pages/NewSalePage'));
+const SalesPage = lazy(() => import('./pages/SalesPage'));
+const QuotationsPage = lazy(() => import('./pages/QuotationsPage'));
+const NewQuotationPage = lazy(() => import('./pages/NewQuotationPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 import { 
   LayoutDashboard, 
   FileText, 
@@ -21,7 +22,8 @@ import {
   Menu, 
   X, 
   RefreshCw,
-  Lock
+  Lock,
+  PlusCircle
 } from 'lucide-react';
 import { PrivacyProvider, usePrivacy } from './context/PrivacyContext';
 import { PinAuthModal } from './components/PinAuthModal';
@@ -50,19 +52,24 @@ interface NavLinkProps {
 
 const NavLink = ({ to, icon, children, onClick }: NavLinkProps) => {
   const location = useLocation();
-  const isActive = location.pathname === to || (to !== '/' && location.pathname.startsWith(to));
+  const isActive =
+    to === '/'
+      ? location.pathname === '/'
+      : to === '/facturacion'
+        ? location.pathname === '/facturacion'
+        : location.pathname === to || location.pathname.startsWith(to);
   
   return (
     <Link 
       to={to} 
       onClick={onClick}
-      className={`font-bold px-3 py-2 text-xs transition-all flex items-center gap-2 uppercase tracking-wider ${
+      className={`font-bold px-3 py-2 rounded-md text-sm whitespace-nowrap transition-all flex items-center gap-1.5 ${
         isActive 
           ? 'bg-slate-900 text-white shadow-sm' 
-          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100'
       }`}
     >
-      <span className={isActive ? 'text-blue-400' : 'text-slate-400'}>{icon}</span>
+      <span className={isActive ? 'text-blue-400' : 'text-slate-500'}>{icon}</span>
       {children}
     </Link>
   );
@@ -81,7 +88,7 @@ const HeaderDolarIndicator = () => {
       type="button"
       onClick={() => refetch()} 
       disabled={isFetching}
-      className="hidden lg:flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 transition-all cursor-pointer text-left"
+      className="hidden 2xl:flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-md transition-all cursor-pointer text-left shrink-0 whitespace-nowrap"
       title="Cotización oficial BNA (Clic para sincronizar)"
     >
       <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
@@ -142,47 +149,59 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-900">
       {/* Top Navbar */}
-      <nav className="border-b border-slate-200 px-6 md:px-10 py-4 flex justify-between items-center sticky top-0 z-50 bg-white shadow-xs">
+      <nav className="border-b border-slate-200 px-4 lg:px-6 py-3 flex justify-between items-center gap-3 sticky top-0 z-50 bg-white shadow-xs">
         {/* Logo / Brand con trigger secreto (3 clics: activar con clave 1991 / 2 clics: volver a fiscal) */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 shrink-0">
           <div
             onClick={handleSecretClick}
-            className="w-8 h-8 bg-slate-900 text-white flex items-center justify-center font-black text-base tracking-tighter select-none cursor-pointer hover:bg-slate-800 transition-colors"
+            className="w-8 h-8 bg-slate-900 text-white flex items-center justify-center font-black text-base tracking-tighter select-none cursor-pointer hover:bg-slate-800 transition-colors shrink-0 rounded-sm"
             title=""
           >
             M
           </div>
-          <Link to="/" className="flex flex-col group">
-            <span className="text-lg font-black tracking-tight uppercase text-slate-900 leading-none group-hover:text-blue-600 transition-colors">
+          <Link to="/" className="flex flex-col group whitespace-nowrap">
+            <span className="text-base xl:text-lg font-black tracking-tight uppercase text-slate-900 leading-none group-hover:text-blue-600 transition-colors">
               Máscolo <span className="text-blue-600 font-bold group-hover:text-blue-700">Facturador</span>
             </span>
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none mt-1">
-              ARCA &bull; Facturación Fiscal
+              ARCA &bull; Fiscal
             </span>
           </Link>
         </div>
 
         {/* Desktop Nav Links */}
-        <div className="hidden md:flex items-center gap-2">
-          <NavLink to="/" icon={<LayoutDashboard size={14} />}>Inicio</NavLink>
-          <NavLink to="/facturacion" icon={<FileText size={14} />}>Facturación</NavLink>
-          <NavLink to="/cotizaciones" icon={<Calculator size={14} />}>Presupuestos</NavLink>
-          <NavLink to="/clientes" icon={<Users size={14} />}>Clientes</NavLink>
-          <NavLink to="/configuracion" icon={<Settings size={14} />}>Config</NavLink>
+        <div className="hidden lg:flex items-center gap-1">
+          <NavLink to="/" icon={<LayoutDashboard size={15} />}>Inicio</NavLink>
+          <NavLink to="/facturacion" icon={<FileText size={15} />}>Facturas</NavLink>
+          <NavLink to="/cotizaciones" icon={<Calculator size={15} />}>Presupuestos</NavLink>
+          <NavLink to="/clientes" icon={<Users size={15} />}>Clientes</NavLink>
+          <NavLink to="/configuracion" icon={<Settings size={15} />}>Config</NavLink>
+
+          <Link
+            to="/facturacion/nueva"
+            className={`ml-1.5 font-extrabold px-3.5 py-2 rounded-md text-sm whitespace-nowrap transition-all flex items-center gap-1.5 shadow-sm shrink-0 ${
+              location.pathname === '/facturacion/nueva'
+                ? 'bg-blue-700 text-white ring-2 ring-blue-300'
+                : 'bg-blue-600 hover:bg-blue-700 text-white'
+            }`}
+          >
+            <PlusCircle size={16} />
+            Nueva Factura
+          </Link>
         </div>
 
         {/* Desktop Right Section: Privacy + Dolar + User */}
-        <div className="hidden md:flex items-center gap-3">
+        <div className="hidden lg:flex items-center gap-2.5 shrink-0">
           <PrivacyNavbarBadge />
           <HeaderDolarIndicator />
 
-          <div className="h-5 w-px bg-slate-200"></div>
+          <div className="h-5 w-px bg-slate-200 hidden xl:block"></div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="hidden xl:flex items-center gap-2">
             <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center text-xs font-black">
               {userInitial}
             </div>
-            <span className="text-xs font-bold uppercase text-slate-700 tracking-wider">
+            <span className="text-xs font-bold uppercase text-slate-700 tracking-wider whitespace-nowrap">
               {auth?.user?.nombre || 'Usuario'}
             </span>
           </div>
@@ -190,33 +209,52 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           <button 
             type="button"
             onClick={handleLogout}
-            className="text-xs font-bold uppercase border border-slate-300 text-slate-600 px-3 py-1.5 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-all tracking-wider flex items-center gap-1.5 cursor-pointer"
+            className="text-xs font-bold uppercase border border-slate-300 text-slate-700 px-3 py-1.5 rounded-md hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-all tracking-wider flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             title="Cerrar Sesión"
           >
-            <LogOut size={13} />
+            <LogOut size={14} />
             Salir
           </button>
         </div>
 
-        {/* Mobile Nav Button */}
-        <button 
-          type="button"
-          onClick={() => setIsMenuOpen(!isMenuOpen)}
-          className="md:hidden p-2 text-slate-900 text-lg border border-slate-200 cursor-pointer"
-        >
-          {isMenuOpen ? <X size={20} /> : <Menu size={20} />}
-        </button>
+        {/* Mobile / Tablet Quick Action + Menu Button */}
+        <div className="flex lg:hidden items-center gap-2 shrink-0">
+          <PrivacyNavbarBadge />
+          <Link
+            to="/facturacion/nueva"
+            className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-3 py-2 rounded-md text-xs sm:text-sm whitespace-nowrap flex items-center gap-1.5 shadow-sm"
+          >
+            <PlusCircle size={15} />
+            Nueva Factura
+          </Link>
+          <button 
+            type="button"
+            onClick={() => setIsMenuOpen(!isMenuOpen)}
+            className="p-2 text-slate-900 border border-slate-300 rounded-md cursor-pointer"
+            aria-label="Abrir menú"
+          >
+            {isMenuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
       </nav>
 
-      {/* Mobile Menu */}
+      {/* Mobile / Tablet Menu */}
       {isMenuOpen && (
-        <div className="md:hidden border-b border-slate-200 bg-white p-5 flex flex-col gap-2 animate-fade-in shadow-lg">
+        <div className="lg:hidden border-b border-slate-200 bg-white p-5 flex flex-col gap-2 animate-fade-in shadow-lg">
           <div className="flex justify-between items-center pb-3 border-b border-slate-100 mb-1">
             <PrivacyNavbarBadge />
             <HeaderDolarIndicator />
           </div>
+          <Link
+            to="/facturacion/nueva"
+            onClick={() => setIsMenuOpen(false)}
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-3 rounded-md text-sm flex items-center justify-center gap-2 shadow-sm mb-1"
+          >
+            <PlusCircle size={18} />
+            Nueva Factura
+          </Link>
           <NavLink to="/" icon={<LayoutDashboard size={16} />} onClick={() => setIsMenuOpen(false)}>Inicio</NavLink>
-          <NavLink to="/facturacion" icon={<FileText size={16} />} onClick={() => setIsMenuOpen(false)}>Facturación</NavLink>
+          <NavLink to="/facturacion" icon={<FileText size={16} />} onClick={() => setIsMenuOpen(false)}>Facturas</NavLink>
           <NavLink to="/cotizaciones" icon={<Calculator size={16} />} onClick={() => setIsMenuOpen(false)}>Presupuestos</NavLink>
           <NavLink to="/clientes" icon={<Users size={16} />} onClick={() => setIsMenuOpen(false)}>Clientes</NavLink>
           <NavLink to="/configuracion" icon={<Settings size={16} />} onClick={() => setIsMenuOpen(false)}>Configuración</NavLink>
@@ -263,16 +301,25 @@ function App() {
         <PinAuthModal />
         <BrowserRouter>
           <Layout>
-            <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-              <Route path="/clientes" element={<ProtectedRoute><ClientsPage /></ProtectedRoute>} />
-              <Route path="/facturacion" element={<ProtectedRoute><SalesPage /></ProtectedRoute>} />
-              <Route path="/facturacion/nueva" element={<ProtectedRoute><NewSalePage /></ProtectedRoute>} />
-              <Route path="/cotizaciones" element={<ProtectedRoute><QuotationsPage /></ProtectedRoute>} />
-              <Route path="/cotizaciones/nueva" element={<ProtectedRoute><NewQuotationPage /></ProtectedRoute>} />
-              <Route path="/configuracion" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
-            </Routes>
+            <Suspense
+              fallback={
+                <div className="py-20 text-center">
+                  <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                </div>
+              }
+            >
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+                <Route path="/clientes" element={<ProtectedRoute><ClientsPage /></ProtectedRoute>} />
+                <Route path="/facturacion" element={<ProtectedRoute><SalesPage /></ProtectedRoute>} />
+                <Route path="/facturacion/nueva" element={<ProtectedRoute><NewSalePage /></ProtectedRoute>} />
+                <Route path="/cotizaciones" element={<ProtectedRoute><QuotationsPage /></ProtectedRoute>} />
+                <Route path="/cotizaciones/nueva" element={<ProtectedRoute><NewQuotationPage /></ProtectedRoute>} />
+                <Route path="/configuracion" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
           </Layout>
         </BrowserRouter>
       </PrivacyProvider>

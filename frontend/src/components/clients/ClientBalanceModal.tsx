@@ -7,11 +7,12 @@ import { usePrivacy } from '../../context/PrivacyContext';
 
 interface ClientBalanceModalProps {
   isOpen: boolean;
+  embedded?: boolean;
   client: Client | null;
   onClose: () => void;
   onSubmit: (data: {
     saldo_blanco: number;
-    saldo_interno: number;
+    saldo_interno?: number;
     nro_factura?: string;
     fecha_factura?: string;
     nro_remito?: string;
@@ -22,6 +23,7 @@ interface ClientBalanceModalProps {
 
 export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
   isOpen,
+  embedded = false,
   client,
   onClose,
   onSubmit,
@@ -47,8 +49,10 @@ export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
 
   useEffect(() => {
     if (isOpen && client) {
-      const curBlancoDebt = Math.abs(Number(client.saldo_blanco || 0));
-      const curInternoDebt = Math.abs(Number(client.saldo_interno || 0));
+      const rawBlanco = Number(client.saldo_blanco || 0);
+      const rawInterno = Number(client.saldo_interno || 0);
+      const curBlancoDebt = rawBlanco < 0 ? Math.abs(rawBlanco) : 0;
+      const curInternoDebt = rawInterno < 0 ? Math.abs(rawInterno) : 0;
       setDirectBlanco(curBlancoDebt > 0 ? curBlancoDebt.toString() : '0');
       setDirectInterno(curInternoDebt > 0 ? curInternoDebt.toString() : '0');
       setDirectMotivo('');
@@ -72,27 +76,37 @@ export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
 
     if (modalMode === 'direct') {
       const targetDebtBlanco = parseArgNumber(directBlanco);
-      const targetDebtInterno = isManagementUnlocked ? parseArgNumber(directInterno) : Math.abs(Number(client.saldo_interno || 0));
+      const targetDebtInterno = isManagementUnlocked ? parseArgNumber(directInterno) : 0;
 
-      if (isNaN(targetDebtBlanco) || isNaN(targetDebtInterno)) {
-        toast.error('Ingrese montos válidos');
+      if (isNaN(targetDebtBlanco) || targetDebtBlanco < 0 || (isManagementUnlocked && (isNaN(targetDebtInterno) || targetDebtInterno < 0))) {
+        toast.error('Ingrese montos válidos mayores o iguales a 0');
         return;
       }
 
-      // La deuda en sistema se almacena en negativo
-      const newSaldoBlanco = -Math.abs(targetDebtBlanco);
-      const newSaldoInterno = -Math.abs(targetDebtInterno);
-
+      // La deuda en sistema se almacena en negativo; en Modo Fiscal no se toca saldo_interno
+      const newSaldoBlanco = targetDebtBlanco === 0 ? 0 : -Math.abs(targetDebtBlanco);
       const motivoText = directMotivo.trim() || 'Modificación manual de saldo pendiente';
 
-      onSubmit({
+      const payload: {
+        saldo_blanco: number;
+        saldo_interno?: number;
+        nro_factura?: string;
+        fecha_factura?: string;
+        nro_remito?: string;
+        fecha_remito?: string;
+      } = {
         saldo_blanco: newSaldoBlanco,
-        saldo_interno: newSaldoInterno,
         nro_factura: motivoText,
         fecha_factura: getLocalDateString(),
-        nro_remito: motivoText,
-        fecha_remito: getLocalDateString(),
-      });
+      };
+
+      if (isManagementUnlocked) {
+        payload.saldo_interno = targetDebtInterno === 0 ? 0 : -Math.abs(targetDebtInterno);
+        payload.nro_remito = motivoText;
+        payload.fecha_remito = getLocalDateString();
+      }
+
+      onSubmit(payload);
     } else {
       const addBlanco = parseArgNumber(balanceData.saldo_blanco);
       const addInterno = isManagementUnlocked ? parseArgNumber(balanceData.saldo_interno) : 0;
@@ -117,33 +131,37 @@ export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
     }
   };
 
-  const deudaBlancoActual = Math.abs(Number(client.saldo_blanco || 0));
-  const deudaInternoActual = Math.abs(Number(client.saldo_interno || 0));
+  const rawBlancoActual = Number(client.saldo_blanco || 0);
+  const rawInternoActual = Number(client.saldo_interno || 0);
+  const deudaBlancoActual = rawBlancoActual < 0 ? Math.abs(rawBlancoActual) : 0;
+  const deudaInternoActual = rawInternoActual < 0 ? Math.abs(rawInternoActual) : 0;
 
   return (
-    <div className="bg-white border border-slate-200 shadow-sm animate-fade-in">
+    <div className={embedded ? 'animate-fade-in' : 'bg-white border border-slate-200 shadow-sm animate-fade-in'}>
       {/* Header */}
-      <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center">
-        <div>
-          <div className="flex items-center gap-2">
-            <Pencil size={18} className="text-blue-400" />
-            <h2 className="text-lg font-black uppercase tracking-wider">Modificar Saldo Pendiente</h2>
+      {!embedded && (
+        <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center">
+          <div>
+            <div className="flex items-center gap-2">
+              <Pencil size={18} className="text-blue-400" />
+              <h2 className="text-lg font-black uppercase tracking-wider">Modificar Saldo Pendiente</h2>
+            </div>
+            <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mt-0.5">
+              {client.razon_social} <span className="text-slate-500">({client.cuit})</span>
+            </p>
           </div>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mt-0.5">
-            {client.razon_social} <span className="text-slate-500">({client.cuit})</span>
-          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
+          >
+            <X size={14} />
+            Cerrar y Volver
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
-        >
-          <X size={14} />
-          Cerrar y Volver
-        </button>
-      </div>
+      )}
 
-      <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-6 bg-slate-50">
+      <form onSubmit={handleSubmit} className={embedded ? 'space-y-6' : 'p-6 sm:p-8 space-y-6 bg-slate-50'}>
         {/* Selector de modo */}
         <div className="flex items-center gap-2 bg-slate-200/80 p-1 rounded-sm w-fit">
           <button

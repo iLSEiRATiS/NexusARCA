@@ -5,6 +5,7 @@ export interface DocumentClassification {
   subtitle: string;
   cae?: string | null;
   nroComprobante?: string | null;
+  isInternoFavor?: boolean;
 }
 
 export interface LedgerResult {
@@ -43,6 +44,7 @@ export function getDocumentClassification(item: any): DocumentClassification {
     const isRemito =
       tipo.toLowerCase().includes('remito') ||
       nro.toLowerCase().startsWith('dif-') ||
+      nro.toLowerCase().startsWith('rem-') ||
       (Number(item.monto_no_facturado_ars) > 0 && Number(item.monto_facturado_ars || 0) === 0) ||
       item.tipo === 'INTERNO';
 
@@ -90,6 +92,7 @@ export function getDocumentClassification(item: any): DocumentClassification {
   const ref = item.referencia && item.referencia.trim() !== '' ? item.referencia : '';
 
   if (isFavor) {
+    const isInternoFavor = /\[interno\]|\binterno\b/i.test(ref);
     return {
       title: ref || 'Carga de Saldo a Favor',
       caracter: 'FAVOR',
@@ -97,6 +100,7 @@ export function getDocumentClassification(item: any): DocumentClassification {
       subtitle: 'Crédito a Favor del Cliente',
       cae: null,
       nroComprobante: null,
+      isInternoFavor,
     };
   }
 
@@ -344,12 +348,20 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
       });
     }
 
-    // Paso 1: Matching directo por referencia específica (ej. "Cobro Factura A N° 00000036", "#00036", etc.)
+    // Paso 1: Matching directo por referencia específica (ej. "Cobro Factura A N° 00000036", "#00036", "REM-20", etc.)
+    const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
     debts.forEach((d) => {
       if (d.saldoPendiente <= 0.01) return;
+      const debtIsFiscal = isDebtFiscal(d);
 
       for (const p of payments) {
         if (p.remainingMonto <= 0.01) continue;
+
+        // Aislamiento estricto por sector contable (Blanco vs Interno)
+        if (p.rawItem.tipo === 'BLANCO' && !debtIsFiscal) continue;
+        if (p.rawItem.tipo === 'INTERNO' && debtIsFiscal) continue;
+
         const ref = (p.rawItem.referencia || '').toLowerCase().trim();
         if (!ref) continue;
 
@@ -361,23 +373,41 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
           const nroComp = d.rawItem.nro_comprobante ? String(d.rawItem.nro_comprobante).toLowerCase().trim() : '';
           const cleanNroComp = nroComp.replace(/^0+/, '');
 
-          if (
-            ref.includes(`#${padId}`) ||
-            ref.includes(`#${idStr}`) ||
-            (nroComp && ref.includes(nroComp)) ||
-            (cleanNroComp && cleanNroComp.length >= 2 && ref.includes(cleanNroComp))
-          ) {
+          // Match explícito por ID interno con '#' delimitado (evita que #1 matchee #10)
+          const hashIdRegex = new RegExp(`#0*${escapeRegex(idStr)}(?!\\d)`);
+          if (hashIdRegex.test(ref)) {
             isMatch = true;
+          } else if (ref.includes(`#${padId}`)) {
+            isMatch = true;
+          } else if (nroComp) {
+            // Si nroComp tiene prefijo alfanumérico (ej. "rem-20", "dif-15") o formato 8 dígitos ("00000020")
+            const exactNroRegex = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(nroComp)}(?:$|[^0-9])`, 'i');
+            if (exactNroRegex.test(ref)) {
+              isMatch = true;
+            } else if (cleanNroComp && /^\d+$/.test(cleanNroComp)) {
+              // Solo matchear el número sin ceros si viene precedido por una palabra clave de comprobante (evita matchear "20" en año "2026" o cheques)
+              const contextualNroRegex = new RegExp(
+                `(?:factura[^0-9]*|remito[^0-9]*|comp(?:robante)?[^0-9]*|n°\\s*|nro\\.?\\s*|#|rem-|dif-)(?:\\d{1,5}-)?0*${escapeRegex(cleanNroComp)}(?:$|[^0-9])`,
+                'i'
+              );
+              if (contextualNroRegex.test(ref)) {
+                isMatch = true;
+              }
+            }
           }
         } else {
           const debtRef = (d.rawItem.referencia || '').toLowerCase().trim();
-          const numMatch = debtRef.match(/\d+/);
+          const numMatch = debtRef.match(/(?:n°|nro\.?|#|rem-|r-)\s*([a-z0-9-]+)/i) || debtRef.match(/\b(\d{3,})\b/);
 
-          if (numMatch && numMatch[0].length >= 2 && ref.includes(numMatch[0])) {
-            isMatch = true;
+          if (numMatch && numMatch[1]) {
+            const token = escapeRegex(numMatch[1]);
+            const tokenRegex = new RegExp(`(?:^|[^a-z0-9])${token}(?:$|[^0-9])`, 'i');
+            if (tokenRegex.test(ref)) {
+              isMatch = true;
+            }
           } else {
-            const cleanRef = debtRef.replace(/ajuste|saldo/gi, '').trim();
-            if (cleanRef.length >= 3 && ref.includes(cleanRef)) {
+            const cleanRef = debtRef.replace(/ajuste|saldo|manual|de|blanco|interno/gi, '').trim();
+            if (cleanRef.length >= 4 && ref.includes(cleanRef)) {
               isMatch = true;
             }
           }
@@ -422,10 +452,10 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
       for (const d of debtsSortedByAge) {
         if (d.saldoPendiente <= 0.01) continue;
 
-        // No mezclar sectores: Blanco sólo con Blanco, Interno sólo con Interno
+        // No mezclar sectores: Blanco sólo con Blanco, Interno sólo con Interno (MIXTO aplica a ambos)
         const isFiscal = isDebtFiscal(d);
-        const isPayFiscal = p.rawItem.tipo === 'BLANCO';
-        if (isFiscal !== isPayFiscal) continue;
+        if (p.rawItem.tipo === 'BLANCO' && !isFiscal) continue;
+        if (p.rawItem.tipo === 'INTERNO' && isFiscal) continue;
 
         const deduction = Math.min(d.saldoPendiente, p.remainingMonto);
         if (deduction > 0.001) {
@@ -570,15 +600,15 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
   });
 
   // Si no hay comprobantes fiscales en pendingDebts pero el cliente tiene saldo fiscal deudor:
-  const rawBlancoVal = Number(client?.saldo_blanco || 0);
+  const rawBlancoVal = Number(effectiveClient?.saldo_blanco || 0);
   const saldoBlancoNum = rawBlancoVal < -0.05 ? Math.abs(rawBlancoVal) : 0;
   const hasFiscalInPending = pendingDebts.some(
     (d) => d.classification?.caracter === 'FISCAL' || d.tipo === 'BLANCO'
   );
   if (!hasFiscalInPending && saldoBlancoNum > 0.05) {
     pendingDebts.push({
-      id: `saldo-blanco-${client?.id || 'general'}`,
-      rawId: client?.id,
+      id: `saldo-blanco-${effectiveClient?.id || 'general'}`,
+      rawId: effectiveClient?.id,
       label: `[FISCAL (BLANCO)] Saldo Fiscal Pendiente`,
       displayTitle: 'Saldo Fiscal Pendiente',
       classification: {
@@ -592,22 +622,22 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
       monto: saldoBlancoNum,
       saldoPendiente: saldoBlancoNum,
       tipo: 'BLANCO',
-      fecha: client?.updated_at || new Date().toISOString(),
+      fecha: effectiveClient?.updatedAt || effectiveClient?.updated_at || new Date().toISOString(),
       type: 'cobro',
-      raw: client,
+      raw: effectiveClient,
     });
   }
 
   // Si no hay comprobantes internos en pendingDebts pero el cliente tiene saldo interno deudor:
-  const rawInternoVal = Number(client?.saldo_interno || 0);
+  const rawInternoVal = Number(effectiveClient?.saldo_interno || 0);
   const saldoInternoNum = rawInternoVal < -0.05 ? Math.abs(rawInternoVal) : 0;
   const hasInternoInPending = pendingDebts.some(
     (d) => d.classification?.caracter === 'INTERNO' || d.tipo === 'INTERNO'
   );
   if (!hasInternoInPending && saldoInternoNum > 0.05) {
     pendingDebts.push({
-      id: `saldo-interno-${client?.id || 'general'}`,
-      rawId: client?.id,
+      id: `saldo-interno-${effectiveClient?.id || 'general'}`,
+      rawId: effectiveClient?.id,
       label: `[INTERNO] Saldo Remitos / Gestión Pendiente`,
       displayTitle: 'Saldo Remitos / Gestión Pendiente',
       classification: {
@@ -621,9 +651,9 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
       monto: saldoInternoNum,
       saldoPendiente: saldoInternoNum,
       tipo: 'INTERNO',
-      fecha: client?.updated_at || new Date().toISOString(),
+      fecha: effectiveClient?.updatedAt || effectiveClient?.updated_at || new Date().toISOString(),
       type: 'cobro',
-      raw: client,
+      raw: effectiveClient,
     });
   }
 

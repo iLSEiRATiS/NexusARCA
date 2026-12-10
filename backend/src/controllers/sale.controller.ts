@@ -8,12 +8,17 @@ export class SaleController {
     const { id } = req.params;
     const { mode, impactBalance, customPrices, cotizacion_usada, percepciones_iibb_ars, percepciones_iva_ars, monto_interno } = req.body; 
     
+    const parsedCotizacion =
+      cotizacion_usada !== undefined && cotizacion_usada !== null && cotizacion_usada !== ''
+        ? Number(cotizacion_usada)
+        : undefined;
+
     const sale = await SaleService.processBilling(
       Number(id), 
       mode, 
       impactBalance, 
       customPrices, 
-      Number(cotizacion_usada),
+      parsedCotizacion,
       Number(percepciones_iibb_ars || 0),
       Number(percepciones_iva_ars || 0),
       monto_interno !== undefined ? Number(monto_interno) : undefined
@@ -29,7 +34,7 @@ export class SaleController {
 
   static getAll = asyncHandler(async (req: Request, res: Response) => {
     const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 50;
+    const limit = Number(req.query.limit) || 500;
     const result = await SaleService.getAll(page, limit);
     res.json(result);
   });

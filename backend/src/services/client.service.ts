@@ -31,13 +31,12 @@ export class ClientService {
       where: { id },
       include: {
         sales: { 
-          take: 100, 
           orderBy: { fecha: 'desc' },
           include: { 
             items: true
           }
         },
-        payments: { take: 100, orderBy: { fecha: 'desc' } }
+        payments: { orderBy: { fecha: 'desc' } }
       }
     });
   }
@@ -72,59 +71,61 @@ export class ClientService {
     if (payload.nro_iibb === '') payload.nro_iibb = null;
     if (payload.telefono === '') payload.telefono = null;
 
-    const client = await prisma.client.create({
-      data: payload
+    return await prisma.$transaction(async (tx) => {
+      const client = await tx.client.create({
+        data: payload
+      });
+      
+      if (payload.saldo_blanco && Number(payload.saldo_blanco) !== 0) {
+        await tx.payment.create({
+          data: {
+            client_id: client.id,
+            monto_ars: Number(payload.saldo_blanco),
+            tipo: 'BLANCO',
+            metodo_pago: 'SALDO_PREVIO',
+            referencia: 'Carga de saldo inicial blanco'
+          }
+        });
+      }
+      
+      if (payload.saldo_interno && Number(payload.saldo_interno) !== 0) {
+        await tx.payment.create({
+          data: {
+            client_id: client.id,
+            monto_ars: Number(payload.saldo_interno),
+            tipo: 'INTERNO',
+            metodo_pago: 'SALDO_PREVIO',
+            referencia: 'Carga de saldo inicial interno'
+          }
+        });
+      }
+
+      if (payload.saldo_a_favor_blanco && Number(payload.saldo_a_favor_blanco) > 0) {
+        await tx.payment.create({
+          data: {
+            client_id: client.id,
+            monto_ars: Number(payload.saldo_a_favor_blanco),
+            tipo: 'A_FAVOR',
+            metodo_pago: 'SALDO_A_FAVOR',
+            referencia: 'Carga inicial de saldo a favor fiscal'
+          }
+        });
+      }
+
+      if (payload.saldo_a_favor_interno && Number(payload.saldo_a_favor_interno) > 0) {
+        await tx.payment.create({
+          data: {
+            client_id: client.id,
+            monto_ars: Number(payload.saldo_a_favor_interno),
+            tipo: 'A_FAVOR',
+            metodo_pago: 'SALDO_A_FAVOR',
+            referencia: 'Carga inicial de saldo a favor interno'
+          }
+        });
+      }
+
+      return client;
     });
-    
-    if (payload.saldo_blanco && Number(payload.saldo_blanco) !== 0) {
-      await prisma.payment.create({
-        data: {
-          client_id: client.id,
-          monto_ars: Number(payload.saldo_blanco),
-          tipo: 'BLANCO',
-          metodo_pago: 'SALDO_PREVIO',
-          referencia: 'Carga de saldo inicial blanco'
-        }
-      });
-    }
-    
-    if (payload.saldo_interno && Number(payload.saldo_interno) !== 0) {
-      await prisma.payment.create({
-        data: {
-          client_id: client.id,
-          monto_ars: Number(payload.saldo_interno),
-          tipo: 'INTERNO',
-          metodo_pago: 'SALDO_PREVIO',
-          referencia: 'Carga de saldo inicial interno'
-        }
-      });
-    }
-
-    if (payload.saldo_a_favor_blanco && Number(payload.saldo_a_favor_blanco) > 0) {
-      await prisma.payment.create({
-        data: {
-          client_id: client.id,
-          monto_ars: Number(payload.saldo_a_favor_blanco),
-          tipo: 'A_FAVOR',
-          metodo_pago: 'SALDO_A_FAVOR',
-          referencia: 'Carga inicial de saldo a favor fiscal'
-        }
-      });
-    }
-
-    if (payload.saldo_a_favor_interno && Number(payload.saldo_a_favor_interno) > 0) {
-      await prisma.payment.create({
-        data: {
-          client_id: client.id,
-          monto_ars: Number(payload.saldo_a_favor_interno),
-          tipo: 'A_FAVOR',
-          metodo_pago: 'SALDO_A_FAVOR',
-          referencia: 'Carga inicial de saldo a favor interno'
-        }
-      });
-    }
-
-    return client;
   }
 
   static async update(id: number, data: any) {
@@ -138,6 +139,7 @@ export class ClientService {
       fecha_factura, 
       nro_remito, 
       fecha_remito, 
+      tipo_saldo_a_favor: _tipoSaldoAFavor,
       motivo_saldo_a_favor, 
       fecha_saldo_a_favor, 
       metodo_saldo_a_favor, 
@@ -179,9 +181,11 @@ export class ClientService {
         let referenciaBlanco = 'Ajuste manual de saldo blanco';
         if (nro_factura && String(nro_factura).trim()) {
           const trimmedFactura = String(nro_factura).trim();
-          referenciaBlanco = trimmedFactura.toLowerCase().startsWith('factura')
-            ? trimmedFactura
-            : `Factura N° ${trimmedFactura}`;
+          const looksLikeVoucherNumber = /^[0-9a-z]{1,6}[-/]?[0-9]+$/i.test(trimmedFactura);
+          referenciaBlanco =
+            trimmedFactura.toLowerCase().startsWith('factura') || !looksLikeVoucherNumber
+              ? trimmedFactura
+              : `Factura N° ${trimmedFactura}`;
         }
 
         let fechaPago = parseDateWithTime(fecha_factura);
@@ -202,9 +206,13 @@ export class ClientService {
         let referenciaInterno = 'Ajuste manual de saldo interno';
         if (nro_remito && String(nro_remito).trim()) {
           const trimmedRemito = String(nro_remito).trim();
-          referenciaInterno = (trimmedRemito.toLowerCase().startsWith('remito') || trimmedRemito.toLowerCase().startsWith('comp'))
-            ? trimmedRemito
-            : `Remito N° ${trimmedRemito}`;
+          const looksLikeVoucherNumber = /^[0-9a-z]{1,6}[-/]?[0-9]+$/i.test(trimmedRemito);
+          referenciaInterno =
+            trimmedRemito.toLowerCase().startsWith('remito') ||
+            trimmedRemito.toLowerCase().startsWith('comp') ||
+            !looksLikeVoucherNumber
+              ? trimmedRemito
+              : `Remito N° ${trimmedRemito}`;
         }
 
         let fechaPagoInterno = parseDateWithTime(fecha_remito);
@@ -253,7 +261,7 @@ export class ClientService {
         await prisma.payment.create({
           data: {
             client_id: id,
-            monto_ars: Math.abs(diffBlanco),
+            monto_ars: diffBlanco,
             tipo: 'A_FAVOR',
             metodo_pago: metodo_saldo_a_favor || 'SALDO_A_FAVOR',
             referencia: refText,
@@ -270,7 +278,7 @@ export class ClientService {
         await prisma.payment.create({
           data: {
             client_id: id,
-            monto_ars: Math.abs(diffInterno),
+            monto_ars: diffInterno,
             tipo: 'A_FAVOR',
             metodo_pago: metodo_saldo_a_favor || 'SALDO_A_FAVOR',
             referencia: refText,
@@ -305,7 +313,7 @@ export class ClientService {
         await prisma.payment.create({
           data: {
             client_id: id,
-            monto_ars: Math.abs(diffFavor),
+            monto_ars: diffFavor,
             tipo: 'A_FAVOR',
             metodo_pago: metodo_saldo_a_favor || 'SALDO_A_FAVOR',
             referencia: refText,
@@ -442,7 +450,7 @@ export class ClientService {
         await tx.payment.create({
           data: {
             client_id: clientId,
-            monto_ars: Math.abs(diff),
+            monto_ars: diff,
             tipo: 'A_FAVOR',
             metodo_pago: metodo || 'SALDO_A_FAVOR',
             referencia: refFinal,
@@ -522,6 +530,7 @@ export class ClientService {
       let newSaldoInterno = Number(client.saldo_interno);
       let newFavorBlanco = Number(client.saldo_a_favor_blanco || 0);
       let newFavorInterno = Number(client.saldo_a_favor_interno || 0);
+      let splitInternoAplicado: number | null = null;
 
       // Si el método de pago es SALDO_A_FAVOR, deducir del saldo a favor del sector
       if (metodo === 'SALDO_A_FAVOR') {
@@ -544,8 +553,9 @@ export class ClientService {
             throw new AppError(`Saldo a favor insuficiente. Disponible: $${totalFavor.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, 400);
           }
           let restante = montoArs;
+          let deductInterno = 0;
           if (newFavorInterno > 0) {
-            const deductInterno = Math.min(restante, newFavorInterno);
+            deductInterno = Math.min(restante, newFavorInterno);
             newFavorInterno -= deductInterno;
             restante -= deductInterno;
           }
@@ -554,14 +564,16 @@ export class ClientService {
           }
 
           let restanteDeuda = montoArs;
+          let aSaldarInterno = 0;
           if (newSaldoInterno < 0) {
-            const aSaldarInterno = Math.min(restanteDeuda, Math.abs(newSaldoInterno));
+            aSaldarInterno = Math.min(restanteDeuda, Math.abs(newSaldoInterno));
             newSaldoInterno += aSaldarInterno;
             restanteDeuda -= aSaldarInterno;
           }
           if (restanteDeuda > 0) {
             newSaldoBlanco += restanteDeuda;
           }
+          splitInternoAplicado = aSaldarInterno;
         }
       } else {
         // Métodos de cobro convencionales (Efectivo, Transferencia, Cheque, etc.)
@@ -571,14 +583,16 @@ export class ClientService {
           newSaldoInterno += montoArs;
         } else {
           let restante = montoArs;
+          let aSaldarInterno = 0;
           if (newSaldoInterno < 0) {
-            const aSaldarInterno = Math.min(restante, Math.abs(newSaldoInterno));
+            aSaldarInterno = Math.min(restante, Math.abs(newSaldoInterno));
             newSaldoInterno += aSaldarInterno;
             restante -= aSaldarInterno;
           }
           if (restante > 0) {
             newSaldoBlanco += restante;
           }
+          splitInternoAplicado = aSaldarInterno;
         }
       }
 
@@ -612,6 +626,7 @@ export class ClientService {
           nro_cheque: extraData?.nro_cheque || null,
           fecha_vto_cheque: vtoCheque,
           caja: extraData?.caja || null,
+          split_interno_ars: splitInternoAplicado,
           fecha: fechaPago
         }
       });
@@ -652,14 +667,15 @@ export class ClientService {
       const monto = Number(payment.monto_ars);
 
       if (payment.tipo === 'A_FAVOR') {
-        // Se borra una carga pura de saldo a favor
+        // Se borra una carga o ajuste de saldo a favor (monto > 0 fue suma, monto < 0 fue reducción)
         const refLower = (payment.referencia || '').toLowerCase();
         if (refLower.includes('fiscal') || refLower.includes('blanco')) {
           newFavorBlanco = Math.max(0, newFavorBlanco - monto);
         } else if (refLower.includes('interno')) {
           newFavorInterno = Math.max(0, newFavorInterno - monto);
+        } else if (monto < 0) {
+          newFavorBlanco = Math.max(0, newFavorBlanco - monto);
         } else {
-          // Si no especifica, deducir de blanco o proporcional
           if (newFavorBlanco >= monto) {
             newFavorBlanco -= monto;
           } else {
@@ -669,19 +685,30 @@ export class ClientService {
           }
         }
       } else {
-        // Se borra un pago que redujo la deuda
+        // Se borra un pago que redujo la deuda (o un ajuste manual de saldo)
         if (payment.tipo === 'BLANCO') {
           newSaldoBlanco -= monto;
-        } else {
-          newSaldoInterno -= monto;
-        }
-
-        // Si fue pagado con SALDO_A_FAVOR, restaurar el crédito al cliente
-        if (payment.metodo_pago === 'SALDO_A_FAVOR') {
-          if (payment.tipo === 'BLANCO') {
+          if (payment.metodo_pago === 'SALDO_A_FAVOR') {
             newFavorBlanco += monto;
-          } else {
+          }
+        } else if (payment.tipo === 'INTERNO') {
+          newSaldoInterno -= monto;
+          if (payment.metodo_pago === 'SALDO_A_FAVOR') {
             newFavorInterno += monto;
+          }
+        } else {
+          // Pago MIXTO: revertir proporción exacta si se registró split_interno_ars
+          const aplicadoInterno =
+            payment.split_interno_ars !== null && payment.split_interno_ars !== undefined
+              ? Number(payment.split_interno_ars)
+              : monto;
+          const aplicadoBlanco = monto - aplicadoInterno;
+          newSaldoInterno -= aplicadoInterno;
+          newSaldoBlanco -= aplicadoBlanco;
+
+          if (payment.metodo_pago === 'SALDO_A_FAVOR') {
+            newFavorInterno += aplicadoInterno;
+            newFavorBlanco += aplicadoBlanco;
           }
         }
       }

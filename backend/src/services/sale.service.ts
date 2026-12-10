@@ -2,6 +2,7 @@ import prisma from '../config/prisma';
 import { CurrencyService } from './currency.service';
 import { AfipService } from './afip.service';
 import { AppError } from '../utils/AppError';
+import { parseCalendarDateSafe } from '../utils/format';
 
 export class SaleService {
   /**
@@ -26,173 +27,228 @@ export class SaleService {
     });
 
     if (!sale) throw new AppError('Venta no encontrada', 404);
+    if (sale.estado_factura === 'ANULADA') {
+      throw new AppError('No se puede facturar una operación anulada', 400);
+    }
     if (mode === 'ARCA' && sale.cae) throw new AppError('La venta ya posee CAE asignado', 400);
+    if (sale.estado_factura === 'FACTURADO') {
+      throw new AppError('Este comprobante ya fue emitido/procesado previamente', 400);
+    }
 
-    return await prisma.$transaction(async (tx) => {
-      // 1. Calcular subtotal neto y total original (precios originales sin ajustar)
-      let subtotal_original_ars = 0;
-      let total_original_ars = 0;
+    const safeCotizacion =
+      cotizacion_usada !== undefined && !isNaN(Number(cotizacion_usada)) && Number(cotizacion_usada) > 0
+        ? Number(cotizacion_usada)
+        : Number(sale.cotizacion_dolar_usada) > 0
+          ? Number(sale.cotizacion_dolar_usada)
+          : 1000;
 
-      for (const item of sale.items) {
-        const precio_original_ars = Number(item.precio_unitario_ars);
-        const precio_original_usd = Number(item.precio_unitario_usd);
-        (item as any).precio_original_ars_backup = precio_original_ars;
-        (item as any).precio_original_usd_backup = precio_original_usd;
+    // 1. Calcular subtotal neto y total original en memoria (ANTES de abrir transacción DB)
+    let subtotal_original_ars = 0;
 
-        const cantidad_num = Number(item.cantidad);
-        const subtotal_item = precio_original_ars * cantidad_num;
-        const iva_item = subtotal_item * (Number(item.iva_tasa) / 100);
+    for (const item of sale.items) {
+      const precio_original_ars = Number(item.precio_unitario_ars);
+      const precio_original_usd = Number(item.precio_unitario_usd);
+      (item as any).precio_original_ars_backup = precio_original_ars;
+      (item as any).precio_original_usd_backup = precio_original_usd;
 
-        subtotal_original_ars += subtotal_item;
-        total_original_ars += (subtotal_item + iva_item);
+      const cantidad_num = Number(item.cantidad);
+      const subtotal_item = precio_original_ars * cantidad_num;
+
+      subtotal_original_ars += subtotal_item;
+    }
+
+    // 2. Determinar monto interno a descontar del neto (solo aplica cuando se emite Factura ARCA mixta)
+    const target_monto_interno =
+      mode === 'ARCA'
+        ? monto_interno !== undefined && monto_interno >= 0
+          ? Number(monto_interno)
+          : Number(sale.monto_no_facturado_ars || 0)
+        : 0;
+
+    const hasCustomPrices = customPrices && Object.keys(customPrices).length > 0;
+
+    let autoRatio = 1;
+    if (mode === 'ARCA' && !hasCustomPrices && target_monto_interno > 0 && subtotal_original_ars > 0) {
+      if (target_monto_interno >= subtotal_original_ars - 0.01) {
+        throw new AppError(
+          'El monto interno no puede ser igual o mayor al subtotal neto de una Factura Oficial ARCA. Si toda la venta es interna, seleccione "Remito Interno".',
+          400
+        );
       }
+      const neto_oficial_objetivo = Math.max(0, subtotal_original_ars - target_monto_interno);
+      autoRatio = neto_oficial_objetivo / subtotal_original_ars;
+    }
 
-      // 2. Determinar monto interno a descontar del neto
-      const target_monto_interno = (monto_interno !== undefined && monto_interno >= 0)
-        ? Number(monto_interno)
-        : Number(sale.monto_no_facturado_ars || 0);
+    // 3. Calcular precios ajustados para la factura oficial (lo que va a ARCA) o Remito (sin IVA)
+    let total_real_ars = 0;
+    let subtotal_ars = 0;
+    let iva_ars = 0;
+    const itemUpdates: {
+      id: number;
+      precio_unitario_ars: number;
+      precio_unitario_usd: number;
+      iva_tasa: number;
+      iva_importe_ars: number;
+    }[] = [];
 
-      const hasCustomPrices = customPrices && Object.keys(customPrices).length > 0;
-      
-      // El monto interno se descuenta del NETO original:
-      // Ejemplo: subtotal_original_ars = 1000, target_monto_interno = 500
-      // neto_oficial_objetivo = 1000 - 500 = 500
-      // autoRatio = 500 / 1000 = 0.5
-      let autoRatio = 1;
-      if (!hasCustomPrices && target_monto_interno > 0 && subtotal_original_ars > 0) {
-        const neto_oficial_objetivo = Math.max(0, subtotal_original_ars - target_monto_interno);
-        autoRatio = neto_oficial_objetivo / subtotal_original_ars;
-      }
+    for (const item of sale.items) {
+      const precio_original_ars = (item as any).precio_original_ars_backup;
+      const cantidad_num = Number(item.cantidad);
 
-      // 3. Calcular precios ajustados para la factura oficial (lo que va a ARCA)
-      let total_real_ars = 0;
-      let subtotal_ars = 0;
-      let iva_ars = 0;
+      let precio_unitario_ars = precio_original_ars;
+      let precio_unitario_usd = (item as any).precio_original_usd_backup;
 
-      for (const item of sale.items) {
-        const precio_original_ars = (item as any).precio_original_ars_backup;
-        const cantidad_num = Number(item.cantidad);
-
-        let precio_unitario_ars = precio_original_ars;
-        let precio_unitario_usd = (item as any).precio_original_usd_backup;
-
-        if (hasCustomPrices && customPrices![item.id]) {
-          const config = customPrices![item.id];
-          if (config.currency === 'USD') {
-            precio_unitario_usd = Number(config.price);
-            precio_unitario_ars = precio_unitario_usd * cotizacion_usada;
-          } else {
-            precio_unitario_ars = Number(config.price);
-            precio_unitario_usd = precio_unitario_ars / cotizacion_usada;
-          }
-        } else if (autoRatio < 1) {
-          // Aplica el ratio al neto
-          precio_unitario_ars = precio_original_ars * autoRatio;
-          precio_unitario_usd = (item as any).precio_original_usd_backup * autoRatio;
+      if (hasCustomPrices && customPrices![item.id]) {
+        const config = customPrices![item.id];
+        if (config.currency === 'USD') {
+          precio_unitario_usd = Number(config.price);
+          precio_unitario_ars = precio_unitario_usd * safeCotizacion;
+        } else {
+          precio_unitario_ars = Number(config.price);
+          precio_unitario_usd = precio_unitario_ars / safeCotizacion;
         }
-
-        const subtotal_item = precio_unitario_ars * cantidad_num;
-        const iva_item = subtotal_item * (Number(item.iva_tasa) / 100);
-
-        total_real_ars += (subtotal_item + iva_item);
-        subtotal_ars += subtotal_item;
-        iva_ars += iva_item;
-
-        (item as any).iva_importe_ars = iva_item;
-        (item as any).precio_unitario_ars = precio_unitario_ars;
-
-        await tx.saleItem.update({
-          where: { id: item.id },
-          data: { 
-            precio_unitario_ars, 
-            precio_unitario_usd,
-            iva_importe_ars: iva_item
-          }
-        });
+      } else if (autoRatio < 1) {
+        precio_unitario_ars = precio_original_ars * autoRatio;
+        precio_unitario_usd = (item as any).precio_original_usd_backup * autoRatio;
       }
 
-      total_real_ars += percepciones_iibb_ars + percepciones_iva_ars;
+      const effectiveIvaTasa = mode === 'REMITO' ? 0 : Number(item.iva_tasa);
+      const subtotal_item = precio_unitario_ars * cantidad_num;
+      const iva_item = subtotal_item * (effectiveIvaTasa / 100);
 
-      let updateData: any = {
-        total_real_ars,
+      total_real_ars += (subtotal_item + iva_item);
+      subtotal_ars += subtotal_item;
+      iva_ars += iva_item;
+
+      (item as any).iva_tasa = effectiveIvaTasa;
+      (item as any).iva_importe_ars = iva_item;
+      (item as any).precio_unitario_ars = precio_unitario_ars;
+
+      itemUpdates.push({
+        id: item.id,
+        precio_unitario_ars,
+        precio_unitario_usd,
+        iva_tasa: effectiveIvaTasa,
+        iva_importe_ars: iva_item
+      });
+    }
+
+    const effPercIIBB = mode === 'REMITO' ? 0 : (Number(percepciones_iibb_ars) || 0);
+    const effPercIVA = mode === 'REMITO' ? 0 : (Number(percepciones_iva_ars) || 0);
+    total_real_ars += effPercIIBB + effPercIVA;
+
+    let updateData: any = {
+      total_real_ars,
+      subtotal_ars,
+      iva_ars,
+      percepciones_iibb_ars: effPercIIBB,
+      percepciones_iva_ars: effPercIVA,
+      cotizacion_dolar_usada: safeCotizacion
+    };
+
+    const diferencial_neto = Math.max(0, subtotal_original_ars - subtotal_ars);
+    const tieneDiferencial = mode === 'ARCA' && diferencial_neto > 0.05;
+    let difItems: any[] = [];
+
+    let issuedAfipResult: { cae: string; vto_cae: string; nro_comprobante: string } | null = null;
+
+    // 4. Llamada externa a AFIP/ARCA FUERA de la transacción de DB (evita timeout P2028)
+    if (mode === 'ARCA') {
+      let tipoComprobante = sale.tipo_comprobante;
+
+      if (tipoComprobante === 'Remito') {
+        tipoComprobante = ['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(sale.client?.condicion_iva || '')
+          ? 'Factura A'
+          : 'Factura B';
+      }
+
+      if (
+        tipoComprobante === 'Factura A' &&
+        !['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(sale.client?.condicion_iva || '')
+      ) {
+        throw new AppError(
+          `No se puede emitir Factura A para un cliente con condición IVA "${sale.client?.condicion_iva}". Solo Responsable Inscripto y Monotributo pueden recibir Facturas A.`,
+          400
+        );
+      }
+
+      const saleForAfip = {
+        ...sale,
+        items: sale.items,
+        monto_facturado_ars: total_real_ars,
         subtotal_ars,
         iva_ars,
-        percepciones_iibb_ars,
-        percepciones_iva_ars,
-        cotizacion_dolar_usada: cotizacion_usada
+        percepciones_iibb_ars: effPercIIBB,
+        percepciones_iva_ars: effPercIVA,
+        tipo_comprobante: tipoComprobante,
+      };
+      const afipResult = await AfipService.createInvoice(saleForAfip as any);
+
+      if (!afipResult?.cae || !afipResult?.vto_cae) {
+        throw new AppError('No se obtuvo CAE de AFIP para autorizar el comprobante.', 400);
+      }
+
+      issuedAfipResult = afipResult;
+
+      updateData = {
+        ...updateData,
+        cae: afipResult.cae,
+        vto_cae: parseCalendarDateSafe(afipResult.vto_cae) ?? null,
+        nro_comprobante: afipResult.nro_comprobante,
+        estado_factura: 'FACTURADO',
+        tipo_comprobante: tipoComprobante,
+        monto_facturado_ars: total_real_ars,
+        monto_no_facturado_ars: tieneDiferencial ? diferencial_neto : 0,
+        porcentaje_split: subtotal_original_ars > 0 ? (subtotal_ars / subtotal_original_ars) * 100 : 100
       };
 
-      let remitoInterno: any = null;
-      const diferencial_neto = Math.max(0, subtotal_original_ars - subtotal_ars);
-      const tieneDiferencial = mode === 'ARCA' && diferencial_neto > 0.05;
+      if (tieneDiferencial) {
+        console.log(`[SaleService] Cobro Interno detectado: $${diferencial_neto.toFixed(2)} → Creando Remito / Gestión Comercial`);
+        const ratio_diferencial = diferencial_neto / subtotal_original_ars;
+        difItems = sale.items.map(item => ({
+          descripcion: item.descripcion,
+          cantidad: Number(item.cantidad),
+          precio_unitario_ars: (item as any).precio_original_ars_backup * ratio_diferencial,
+          precio_unitario_usd: (item as any).precio_original_usd_backup * ratio_diferencial,
+          iva_tasa: 0,
+          iva_importe_ars: 0
+        }));
+      }
+    } else {
+      updateData = {
+        ...updateData,
+        tipo_comprobante: 'Remito',
+        nro_comprobante: sale.nro_comprobante || `REM-${saleId}`,
+        estado_factura: 'FACTURADO',
+        monto_facturado_ars: 0,
+        monto_no_facturado_ars: total_real_ars,
+        porcentaje_split: 0
+      };
+    }
 
-      if (mode === 'ARCA') {
-        let tipoComprobante = sale.tipo_comprobante;
-        
-        // Si originalmente era un Remito pero se está procesando por ARCA, asignar Factura A o B automáticamente
-        if (tipoComprobante === 'Remito') {
-           tipoComprobante = ['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(sale.client?.condicion_iva || '') 
-             ? 'Factura A' 
-             : 'Factura B';
+    // 5. Escrituras atómicas en DB (con resguardo de CAE si AFIP ya autorizó)
+    try {
+      return await prisma.$transaction(async (tx) => {
+        for (const upd of itemUpdates) {
+          await tx.saleItem.update({
+            where: { id: upd.id },
+            data: {
+              precio_unitario_ars: upd.precio_unitario_ars,
+              precio_unitario_usd: upd.precio_unitario_usd,
+              iva_tasa: upd.iva_tasa,
+              iva_importe_ars: upd.iva_importe_ars
+            }
+          });
         }
 
-        // VALIDACIÓN LEGAL: Condición IVA ↔ Tipo Comprobante
-        if (tipoComprobante === 'Factura A' && 
-            !['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(sale.client?.condicion_iva || '')) {
-          throw new AppError(
-            `No se puede emitir Factura A para un cliente con condición IVA "${sale.client?.condicion_iva}". Solo Responsable Inscripto y Monotributo pueden recibir Facturas A.`,
-            400
-          );
-        }
-
-        const saleForAfip = { 
-          ...sale, 
-          items: sale.items,
-          monto_facturado_ars: total_real_ars, 
-          subtotal_ars, 
-          iva_ars,
-          percepciones_iibb_ars,
-          percepciones_iva_ars,
-          tipo_comprobante: tipoComprobante,
-        };
-        const afipResult = await AfipService.createInvoice(saleForAfip as any);
-        
-        if (!afipResult?.cae || !afipResult?.vto_cae) {
-          throw new AppError('No se obtuvo CAE de AFIP para autorizar el comprobante.', 400);
-        }
-
-        updateData = {
-          ...updateData,
-          cae: afipResult.cae,
-          vto_cae: new Date(afipResult.vto_cae),
-          nro_comprobante: afipResult.nro_comprobante,
-          estado_factura: 'FACTURADO',
-          tipo_comprobante: tipoComprobante,
-          monto_facturado_ars: total_real_ars,
-          monto_no_facturado_ars: tieneDiferencial ? diferencial_neto : 0,
-          porcentaje_split: subtotal_original_ars > 0 ? (subtotal_ars / subtotal_original_ars) * 100 : 100
-        };
-
-        // ── SPLIT AUTOMÁTICO: Crear Remito / Gestión Comercial por el diferencial en negro ──
-        if (tieneDiferencial) {
-          console.log(`[SaleService] Cobro Interno detectado: $${diferencial_neto.toFixed(2)} → Creando Remito / Gestión Comercial`);
-          
-          const ratio_diferencial = diferencial_neto / subtotal_original_ars;
-          const difItems = sale.items.map(item => ({
-            descripcion: item.descripcion,
-            cantidad: Number(item.cantidad),
-            precio_unitario_ars: (item as any).precio_original_ars_backup * ratio_diferencial,
-            precio_unitario_usd: (item as any).precio_original_usd_backup * ratio_diferencial,
-            iva_tasa: 0,
-            iva_importe_ars: 0
-          }));
-
+        let remitoInterno: any = null;
+        if (mode === 'ARCA' && tieneDiferencial) {
           remitoInterno = await tx.sale.create({
             data: {
               client_id: sale.client_id,
               nro_comprobante: `REM-${saleId}`,
               total_real_ars: diferencial_neto,
-              cotizacion_dolar_usada: cotizacion_usada,
+              cotizacion_dolar_usada: safeCotizacion,
               monto_facturado_ars: 0,
               monto_no_facturado_ars: diferencial_neto,
               porcentaje_split: 0,
@@ -204,57 +260,68 @@ export class SaleService {
               items: {
                 create: difItems
               }
+            },
+            include: {
+              client: true,
+              items: true
             }
           });
         }
-      } else {
-        // Modo REMITO puro: todo va sin facturar
-        updateData = {
-          ...updateData,
-          tipo_comprobante: 'Remito',
-          estado_factura: 'FACTURADO',
-          monto_facturado_ars: 0,
-          monto_no_facturado_ars: total_real_ars,
-          porcentaje_split: 0
+
+        const updatedSale = await tx.sale.update({
+          where: { id: saleId },
+          data: updateData,
+          include: { client: true, items: true }
+        });
+
+        if (impactBalance) {
+          if (mode === 'ARCA') {
+            await tx.client.update({
+              where: { id: updatedSale.client_id },
+              data: {
+                saldo_blanco: { decrement: total_real_ars },
+                saldo_interno: tieneDiferencial ? { decrement: diferencial_neto } : undefined,
+                saldo_deuda: { decrement: total_real_ars + (tieneDiferencial ? diferencial_neto : 0) }
+              }
+            });
+          } else {
+            await tx.client.update({
+              where: { id: updatedSale.client_id },
+              data: {
+                saldo_interno: { decrement: total_real_ars },
+                saldo_deuda: { decrement: total_real_ars }
+              }
+            });
+          }
+        }
+
+        return {
+          ...updatedSale,
+          remito_interno: remitoInterno
         };
-      }
-
-      const updatedSale = await tx.sale.update({
-        where: { id: saleId },
-        data: updateData,
-        include: { client: true, items: true }
-      });
-
-      if (impactBalance) {
-        if (mode === 'ARCA') {
-          // saldo_blanco: solo la porción oficial ARCA (total_real_ars, ej: $605)
-          // saldo_interno: porción interna / remito (diferencial_neto, ej: $500)
-          // saldo_deuda: suma total real ($605 + $500 = $1105)
-          await tx.client.update({
-            where: { id: updatedSale.client_id },
+      }, { maxWait: 10000, timeout: 30000 });
+    } catch (txError: any) {
+      if (issuedAfipResult?.cae) {
+        (txError as any).caeAlreadyIssued = true;
+        console.error(
+          `[CRÍTICO] AFIP autorizó CAE ${issuedAfipResult.cae} (N° ${issuedAfipResult.nro_comprobante}) para venta #${saleId}, pero falló la transacción DB. Intentando persistir CAE de emergencia...`,
+          txError
+        );
+        try {
+          await prisma.sale.update({
+            where: { id: saleId },
             data: {
-              saldo_blanco: { decrement: total_real_ars },
-              saldo_interno: tieneDiferencial ? { decrement: diferencial_neto } : undefined,
-              saldo_deuda: { decrement: total_real_ars + (tieneDiferencial ? diferencial_neto : 0) }
-            }
+              cae: issuedAfipResult.cae,
+              vto_cae: parseCalendarDateSafe(issuedAfipResult.vto_cae) ?? null,
+              estado_factura: 'FACTURADO',
+            },
           });
-        } else {
-          // Modo REMITO puro
-          await tx.client.update({
-            where: { id: updatedSale.client_id },
-            data: {
-              saldo_interno: { decrement: total_real_ars },
-              saldo_deuda: { decrement: total_real_ars }
-            }
-          });
+        } catch (rescueErr) {
+          console.error('[CRÍTICO] Falló rescate de emergencia del CAE:', rescueErr);
         }
       }
-
-      return {
-        ...updatedSale,
-        remito_interno: remitoInterno
-      };
-    });
+      throw txError;
+    }
   }
 
   /**
@@ -305,10 +372,13 @@ export class SaleService {
     let total_iva_ars = 0;
     const saleItemsData = [];
 
+    const isRemito = tipo_comprobante === 'Remito';
+
     for (const item of items) {
       const precioUnitarioArs = item.precio_unitario_usd * cotizacion;
       const neto_item = precioUnitarioArs * item.cantidad;
-      const iva_item = neto_item * (item.iva_tasa / 100);
+      const effectiveIvaTasa = isRemito ? 0 : item.iva_tasa;
+      const iva_item = neto_item * (effectiveIvaTasa / 100);
       
       total_real_ars += (neto_item + iva_item);
       total_subtotal_ars += neto_item;
@@ -319,7 +389,7 @@ export class SaleService {
         cantidad: item.cantidad,
         precio_unitario_ars: precioUnitarioArs, 
         precio_unitario_usd: item.precio_unitario_usd, 
-        iva_tasa: item.iva_tasa,
+        iva_tasa: effectiveIvaTasa,
         iva_importe_ars: iva_item
       });
     }
@@ -356,7 +426,7 @@ export class SaleService {
         subtotal_ars: total_subtotal_ars,
         iva_ars: total_iva_ars,
         tipo_comprobante,
-        fecha_vto_pago: fecha_vto_pago ? new Date(fecha_vto_pago) : undefined,
+        fecha_vto_pago: parseCalendarDateSafe(fecha_vto_pago),
         estado_factura: 'PENDIENTE',
         items: {
           create: saleItemsData
@@ -384,9 +454,14 @@ export class SaleService {
       return billedSale;
     } catch (billingError: any) {
       console.error('[SaleService] Error en emisión de comprobante:', billingError);
-      // Eliminar el comprobante inicial para no dejar ventas huérfanas si AFIP rechaza
-      await prisma.saleItem.deleteMany({ where: { sale_id: initialSale.id } });
-      await prisma.sale.delete({ where: { id: initialSale.id } });
+      // NUNCA eliminar el comprobante inicial si AFIP ya autorizó un CAE válido
+      if (!billingError?.caeAlreadyIssued) {
+        const checkSale = await prisma.sale.findUnique({ where: { id: initialSale.id }, select: { cae: true } });
+        if (!checkSale?.cae) {
+          await prisma.saleItem.deleteMany({ where: { sale_id: initialSale.id } });
+          await prisma.sale.delete({ where: { id: initialSale.id } });
+        }
+      }
       throw billingError;
     }
   }
@@ -410,35 +485,31 @@ export class SaleService {
       throw new AppError('La factura ya se encuentra anulada', 400);
     }
 
+    const creditNoteTipo = sale.tipo_comprobante === 'Factura A' ? 'Nota de Crédito A' : 'Nota de Crédito B';
+    const nroAsociado = parseInt(sale.nro_comprobante || '0');
+
+    const creditNotePayload = {
+      ...sale,
+      tipo_comprobante: creditNoteTipo,
+      comprobante_asociado: nroAsociado,
+      fecha_comprobante_asociado: sale.fecha,
+      items: sale.items.map(item => ({
+        ...item,
+        precio_unitario_ars: Number(item.precio_unitario_ars),
+        iva_tasa: Number(item.iva_tasa),
+        iva_importe_ars: Number(item.iva_importe_ars),
+        cantidad: item.cantidad,
+      })),
+      subtotal_ars: sale.subtotal_ars,
+      iva_ars: sale.iva_ars,
+      percepciones_iibb_ars: Number(sale.percepciones_iibb_ars || 0),
+      percepciones_iva_ars: Number(sale.percepciones_iva_ars || 0),
+    };
+
+    // Llamada a AFIP fuera de la transacción para evitar timeout P2028
+    const afipResult = await AfipService.createInvoice(creditNotePayload as any);
+
     return await prisma.$transaction(async (tx) => {
-      const creditNoteTipo = sale.tipo_comprobante === 'Factura A' ? 'Nota de Crédito A' : 'Nota de Crédito B';
-      
-      // FIX: Construir payload completo con ítems e importes de IVA correctos
-      // El nro_comprobante de la factura original es el que asociamos
-      const nroAsociado = parseInt(sale.nro_comprobante || '0');
-
-      const creditNotePayload = {
-        ...sale,
-        tipo_comprobante: creditNoteTipo,
-        // comprobante_asociado: número de comprobante original (sin el punto de venta)
-        comprobante_asociado: nroAsociado,
-        fecha_comprobante_asociado: sale.fecha,
-        // items con importes correctos para calcular el array IVA en AfipService
-        items: sale.items.map(item => ({
-          ...item,
-          precio_unitario_ars: Number(item.precio_unitario_ars),
-          iva_tasa: Number(item.iva_tasa),
-          iva_importe_ars: Number(item.iva_importe_ars),
-          cantidad: item.cantidad,
-        })),
-        subtotal_ars: sale.subtotal_ars,
-        iva_ars: sale.iva_ars,
-        percepciones_iibb_ars: Number(sale.percepciones_iibb_ars || 0),
-        percepciones_iva_ars: Number(sale.percepciones_iva_ars || 0),
-      };
-
-      const afipResult = await AfipService.createInvoice(creditNotePayload as any);
-
       const currentClient = await tx.client.findUnique({ where: { id: sale.client_id } });
       if (currentClient) {
         await tx.client.update({
@@ -471,13 +542,11 @@ export class SaleService {
       });
 
       if (linkedRemito) {
-        // Anular el remito asociado
         await tx.sale.update({
           where: { id: linkedRemito.id },
           data: { estado_factura: 'ANULADA' }
         });
 
-        // Restaurar el saldo interno y sumar a la cancelación de la deuda
         if (currentClient) {
           await tx.client.update({
             where: { id: sale.client_id },
@@ -494,24 +563,27 @@ export class SaleService {
         data: {
           estado_factura: 'ANULADA',
           cae_nota_credito: afipResult.cae,
+          vto_cae_nota_credito: parseCalendarDateSafe(afipResult.vto_cae) ?? null,
           nro_comprobante_nc: afipResult.nro_comprobante,
-          fecha_nota_credito: new Date(), // Fecha real de emisión de la NC
+          fecha_nota_credito: new Date(),
         },
         include: { client: true, items: true }
       });
 
       return updatedSale;
-    });
+    }, { maxWait: 10000, timeout: 30000 });
   }
 
-  static async getAll(page: number = 1, limit: number = 50) {
-    const skip = (page - 1) * limit;
+  static async getAll(page: number = 1, limit: number = 500) {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(Math.max(1, limit), 5000);
+    const skip = (safePage - 1) * safeLimit;
     
     const [total, sales] = await Promise.all([
       prisma.sale.count(),
       prisma.sale.findMany({
         skip,
-        take: limit,
+        take: safeLimit,
         include: { 
           client: true,
           items: true
@@ -524,9 +596,9 @@ export class SaleService {
       data: sales,
       meta: {
         total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit)
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.ceil(total / safeLimit)
       }
     };
   }

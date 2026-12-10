@@ -1,14 +1,13 @@
 import api from './api';
 import type { Client } from './clientService';
-import type { Product } from './productService';
 
 export interface QuotationItem {
   id: number;
-  product_id: number;
-  product: Product;
+  descripcion: string;
   cantidad: number;
   precio_unitario_ars: number;
   precio_unitario_usd: number;
+  iva_tasa: number;
 }
 
 export interface Quotation {
@@ -32,7 +31,7 @@ export interface CreateQuotationDTO {
 }
 
 export const quotationService = {
-  getAll: async (page = 1, limit = 50): Promise<{ data: Quotation[]; meta: any }> => {
+  getAll: async (page = 1, limit = 500): Promise<{ data: Quotation[]; meta: any }> => {
     const response = await api.get('/quotations', { params: { page, limit } });
     return response.data;
   },

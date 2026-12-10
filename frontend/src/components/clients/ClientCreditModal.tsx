@@ -7,6 +7,7 @@ import { usePrivacy } from '../../context/PrivacyContext';
 
 interface ClientCreditModalProps {
   isOpen: boolean;
+  embedded?: boolean;
   client: Client | null;
   pendingDebts?: any[];
   initialMode?: 'add' | 'impute';
@@ -17,6 +18,7 @@ interface ClientCreditModalProps {
 
 export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
   isOpen,
+  embedded = false,
   client,
   pendingDebts = [],
   initialMode = 'add',
@@ -55,6 +57,13 @@ export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
       setMetodo('TRANSFERENCIA');
     }
   }, [isOpen, client, initialMode]);
+
+  useEffect(() => {
+    if (!isManagementUnlocked && tipo === 'INTERNO') {
+      setTipo('BLANCO');
+      setSelectedDebtId('');
+    }
+  }, [isManagementUnlocked, tipo]);
 
   // Saldos actuales del cliente
   const currentFavorFiscal = Math.max(0, Number(client?.saldo_a_favor_blanco ?? client?.saldo_a_favor ?? 0));
@@ -128,8 +137,13 @@ export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (isNaN(parsedMonto) || parsedMonto <= 0) {
-      toast.error('Ingrese un monto numérico válido mayor a 0');
+    const allowsZero = !isImputar && modalMode === 'direct';
+    if (isNaN(parsedMonto) || (allowsZero ? parsedMonto < 0 : parsedMonto <= 0)) {
+      toast.error(
+        allowsZero
+          ? 'Ingrese un monto numérico válido mayor o igual a 0'
+          : 'Ingrese un monto numérico válido mayor a 0'
+      );
       return;
     }
 
@@ -173,32 +187,35 @@ export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 shadow-sm animate-fade-in">
+    <div className={embedded ? 'animate-fade-in' : 'bg-white border border-slate-200 shadow-sm animate-fade-in'}>
       {/* Header */}
-      <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center">
-        <div>
-          <div className="flex items-center gap-2">
-            <Wallet size={18} className="text-emerald-400" />
-            <h2 className="text-lg font-black uppercase tracking-wider">
-              {isImputar ? 'Imputar Saldo a Favor a Factura' : 'Añadir Saldo a Favor'}
-            </h2>
+      {!embedded && (
+        <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center">
+          <div>
+            <div className="flex items-center gap-2">
+              <Wallet size={18} className="text-emerald-400" />
+              <h2 className="text-lg font-black uppercase tracking-wider">
+                {isImputar ? 'Imputar Saldo a Favor a Factura' : 'Añadir Saldo a Favor'}
+              </h2>
+            </div>
+            <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mt-0.5">
+              {client.razon_social} <span className="text-slate-500">({client.cuit})</span>
+            </p>
           </div>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mt-0.5">
-            {client.razon_social} <span className="text-slate-500">({client.cuit})</span>
-          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
+          >
+            <X size={14} />
+            Cerrar y Volver
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
-        >
-          <X size={14} />
-          Cerrar y Volver
-        </button>
-      </div>
+      )}
 
-      <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-6 bg-slate-50">
-        {/* ── PASO 1: ¿DÓNDE QUERÉS OPERAR EL SALDO A FAVOR? (Fiscal o Interno) ── */}
+      <form onSubmit={handleSubmit} className={embedded ? 'space-y-6' : 'p-6 sm:p-8 space-y-6 bg-slate-50'}>
+        {/* ── PASO 1: ¿DÓNDE QUERÉS OPERAR EL SALDO A FAVOR? (Solo visible si Gestión está desbloqueado) ── */}
+        {isManagementUnlocked && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
@@ -263,18 +280,12 @@ export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
             {/* Opción Interno (Remitos / Gestión) */}
             <button
               type="button"
-              onClick={() => {
-                if (!isManagementUnlocked) {
-                  toast.error('Desbloquee el Modo Gestión con su PIN para operar con el sector Interno');
-                  return;
-                }
-                handleSelectTipo('INTERNO');
-              }}
+              onClick={() => handleSelectTipo('INTERNO')}
               className={`p-5 text-left border-2 transition-all relative cursor-pointer ${
                 tipo === 'INTERNO'
                   ? 'border-amber-600 bg-amber-50/60 shadow-sm'
                   : 'border-slate-200 bg-white hover:border-slate-300 text-slate-600'
-              } ${!isManagementUnlocked ? 'opacity-60 cursor-not-allowed' : ''}`}
+              }`}
             >
               <div className="flex items-start justify-between">
                 <div className="flex items-center gap-2.5">
@@ -314,6 +325,7 @@ export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* ── PASO 2: ¿CÓMO QUERÉS OPERAR? (Cargar a cuenta o Imputar a factura existente) ── */}
         <div className="space-y-3">
@@ -629,7 +641,7 @@ export const ClientCreditModal: React.FC<ClientCreditModalProps> = ({
                 <option value="EFECTIVO">Efectivo</option>
                 <option value="CHEQUE">Cheque Físico</option>
                 <option value="CHEQUE_ELECTRONICO">Cheque Electrónico (E-Cheq)</option>
-                <option value="SALDO_A_FAVOR">Compensación / Ajuste Interno</option>
+                <option value="SALDO_A_FAVOR">Compensación / Ajuste de Cuenta</option>
               </select>
             </div>
           )}

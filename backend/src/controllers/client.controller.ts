@@ -54,7 +54,7 @@ export class ClientController {
     // Aceptamos tanto monto como monto_ars, e imputacion como tipo
     const rawMonto = req.body.monto !== undefined ? req.body.monto : req.body.monto_ars;
     const monto = parseArgNumber(rawMonto);
-    const tipo = req.body.imputacion || req.body.tipo || 'MIXTO';
+    const tipo = req.body.imputacion || req.body.tipo || 'BLANCO';
     const metodo = req.body.metodo || 'EFECTIVO';
     const referencia = req.body.referencia || '';
     const fecha = req.body.fecha || undefined;

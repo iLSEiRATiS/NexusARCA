@@ -1,7 +1,7 @@
+import 'dotenv/config';
 import express, { Express } from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
-import dotenv from 'dotenv';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import healthRoutes from './routes/health.routes';
@@ -16,25 +16,38 @@ import { protect } from './middlewares/auth.middleware';
 import { UserService } from './services/user.service';
 import { CurrencyService } from './services/currency.service';
 
-// Cargar variables de entorno
-dotenv.config();
-
 const app: Express = express();
 const PORT = process.env.PORT || 3000;
+
+// Confiar en reverse proxy (Nginx / VPS) para identificar IPs reales en rate-limit
+app.set('trust proxy', 1);
 
 // Security Middlewares
 app.use(helmet());
 app.use(cors());
 app.use(morgan('dev'));
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
 
-// Rate Limiting (Prevención de ataques de fuerza bruta)
-const limiter = rateLimit({
+// Rate Limiting estricto solo para intentos de Login (fuerza bruta)
+const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutos
-  max: 100, // Límite de 100 peticiones por IP
-  message: 'Demasiadas peticiones desde esta IP, intente de nuevo más tarde.'
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { status: 'error', message: 'Demasiados intentos de inicio de sesión. Intente nuevamente en unos minutos.' }
 });
-app.use('/api/', limiter);
+
+// Rate Limiting amplio para operación normal del facturador
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutos
+  max: 1500,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { status: 'error', message: 'Demasiadas peticiones desde esta IP, intente de nuevo más tarde.' }
+});
+
+app.use('/api/auth/login', authLimiter);
+app.use('/api/', apiLimiter);
 
 // Rutas Públicas
 app.use('/api', healthRoutes);
@@ -51,7 +64,11 @@ app.use('/api/config', protect, configRoutes);
 app.use(errorHandler);
 
 // Servidor e inicialización de seguridad
-app.listen(PORT, async () => {
+app.listen(PORT, async (err?: Error) => {
+  if (err) {
+    console.error(`❌ No se pudo iniciar el servidor en el puerto ${PORT}:`, err.message);
+    process.exit(1);
+  }
   console.log(`🚀 Máscolo Facturador Backend ejecutándose en puerto ${PORT}`);
   // Crear admin inicial si no existe
   await UserService.createInitialAdmin();

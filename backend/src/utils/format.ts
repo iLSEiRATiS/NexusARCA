@@ -29,3 +29,34 @@ export const parseArgNumber = (val: string | number | undefined | null): number 
   const parsed = parseFloat(cleaned);
   return isNaN(parsed) ? 0 : parsed;
 };
+
+/**
+ * Devuelve la fecha en zona horaria de Argentina en formato compacto YYYYMMDD para AFIP (CbteFch).
+ */
+export const getArgentinaDateCompact = (d: Date = new Date()): string => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const year = parts.find((p) => p.type === 'year')?.value || String(d.getFullYear());
+  const month = parts.find((p) => p.type === 'month')?.value || String(d.getMonth() + 1).padStart(2, '0');
+  const day = parts.find((p) => p.type === 'day')?.value || String(d.getDate()).padStart(2, '0');
+  return `${year}${month}${day}`;
+};
+
+/**
+ * Convierte una fecha YYYY-MM-DD en Date al mediodía UTC (12:00:00Z) para evitar que en UTC-3
+ * se retroceda al día anterior al formatearla.
+ */
+export const parseCalendarDateSafe = (ymd?: string | Date | null): Date | undefined => {
+  if (!ymd) return undefined;
+  if (ymd instanceof Date) return isNaN(ymd.getTime()) ? undefined : ymd;
+  const s = String(ymd).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return new Date(`${s}T12:00:00.000Z`);
+  }
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? undefined : d;
+};

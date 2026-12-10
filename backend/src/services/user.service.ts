@@ -2,12 +2,16 @@ import prisma from '../config/prisma';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { AppError } from '../utils/AppError';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'engroncho_master_key_2026';
+import { getJwtSecret } from '../middlewares/auth.middleware';
 
 export class UserService {
   static async login(username: string, password: string) {
-    const user = await prisma.user.findUnique({ where: { username } });
+    if (!username || typeof username !== 'string' || !password || typeof password !== 'string') {
+      throw new AppError('Debe ingresar usuario y contraseña', 400);
+    }
+
+    const cleanUsername = username.trim();
+    const user = await prisma.user.findUnique({ where: { username: cleanUsername } });
 
     if (!user || !user.active) {
       throw new AppError('Usuario no encontrado o inactivo', 401);
@@ -21,7 +25,7 @@ export class UserService {
 
     const token = jwt.sign(
       { id: user.id, username: user.username, role: user.role },
-      JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: '30d' }
     );
 

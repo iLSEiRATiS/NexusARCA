@@ -1,50 +1,44 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { clientService, type Client } from '../services/clientService';
 import { toast } from 'sonner';
 import { generateAccountStatementPDF, generateSalePDF } from '../services/pdfService';
 import ConfirmModal from '../components/ConfirmModal';
 import { TableSkeleton } from '../components/Skeletons';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 
 import { ClientFormModal } from '../components/clients/ClientFormModal';
-import { ClientBalanceModal } from '../components/clients/ClientBalanceModal';
-import { ClientPaymentModal, type PaymentDataState } from '../components/clients/ClientPaymentModal';
-import { ClientDetailModal } from '../components/clients/ClientDetailModal';
-import { ClientCreditModal } from '../components/clients/ClientCreditModal';
+import type { PaymentDataState } from '../components/clients/ClientPaymentModal';
+import { ClientDetailModal, type ClientWorkspaceSection } from '../components/clients/ClientDetailModal';
 import { ClientsTable } from '../components/clients/ClientsTable';
-import { processClientLedger, getDocumentClassification } from '../utils/accountLedger';
+import { getDocumentClassification } from '../utils/accountLedger';
 import { getLocalDateString, parseArgNumber } from '../utils/format';
+import { usePrivacy } from '../context/PrivacyContext';
+
+const createEmptyPaymentData = (defaultImputacion: 'BLANCO' | 'INTERNO' = 'BLANCO'): PaymentDataState => ({
+  monto: '',
+  metodo: 'EFECTIVO',
+  referencia: '',
+  imputacion: defaultImputacion,
+  fecha: getLocalDateString(),
+  nro_cheque: '',
+  fecha_vto_cheque: '',
+  caja: '',
+});
 
 const ClientsPage = () => {
+  const { isManagementUnlocked } = usePrivacy();
   const queryClient = useQueryClient();
-  const [searchTerm, setSearchBar] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
 
-  // Modales
+  // Vista activa: Lista ↔ Alta de Cliente ↔ Ventana Única de Cliente
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
-  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-  const [isBalanceModalOpen, setIsBalanceModalOpen] = useState(false);
-  const [isCreditModalOpen, setIsCreditModalOpen] = useState(false);
-  const [selectedClientForCredit, setSelectedClientForCredit] = useState<Client | null>(null);
-
-  // Clientes seleccionados
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
-  const [selectedClientForEdit, setSelectedClientForEdit] = useState<Client | null>(null);
-  const [creditModalMode, setCreditModalMode] = useState<'add' | 'impute'>('add');
+  const [activeSection, setActiveSection] = useState<ClientWorkspaceSection>('movimientos');
+  const [creditInitialMode, setCreditInitialMode] = useState<'add' | 'impute'>('add');
 
-  // Estado para modal de cobro
-  const [paymentData, setPaymentData] = useState<PaymentDataState>({
-    monto: '' as number | string,
-    metodo: 'EFECTIVO',
-    referencia: '',
-    imputacion: 'BLANCO',
-    fecha: getLocalDateString(),
-    nro_cheque: '',
-    fecha_vto_cheque: '',
-    caja: '',
-  });
+  // Estado del formulario de cobro (dentro de la ventana única)
+  const [paymentData, setPaymentData] = useState<PaymentDataState>(createEmptyPaymentData('BLANCO'));
 
   // Modal confirmación eliminar
   const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; clientId: number | null }>({
@@ -67,7 +61,7 @@ const ClientsPage = () => {
     enabled: !!selectedClient?.id,
   });
 
-  // Mantener selectedClient sincronizado con la lista fresca de clientes
+  // Mantener selectedClient sincronizado con la lista fresca
   useEffect(() => {
     if (selectedClient && clients.length > 0) {
       const refreshed = clients.find((c: Client) => c.id === selectedClient.id);
@@ -80,13 +74,16 @@ const ClientsPage = () => {
   // ── Mutaciones ───────────────────────────────────────────────────────────
   const createMutation = useMutation({
     mutationFn: clientService.create,
-    onSuccess: () => {
+    onSuccess: (newClient) => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       setIsCreateModalOpen(false);
-      toast.success('Cliente registrado exitosamente');
+      toast.success('Cliente registrado correctamente');
+      if (newClient?.id) {
+        setSelectedClient(newClient);
+        setActiveSection('movimientos');
+      }
     },
     onError: (err: any) => {
-      console.error('Error creating client:', err);
       const msg = err.response?.data?.message || err.message || 'Error al registrar cliente';
       toast.error(msg);
     },
@@ -94,21 +91,16 @@ const ClientsPage = () => {
 
   const updateMutation = useMutation({
     mutationFn: (data: any) => {
-      if (!selectedClientForEdit?.id) throw new Error('No hay cliente seleccionado');
-      return clientService.update(selectedClientForEdit.id, data);
+      if (!selectedClient?.id) throw new Error('No hay cliente seleccionado');
+      return clientService.update(selectedClient.id, data);
     },
     onSuccess: (updatedClient) => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
-      queryClient.invalidateQueries({ queryKey: ['client', selectedClientForEdit?.id] });
-      if (selectedClient?.id === selectedClientForEdit?.id) {
-        setSelectedClient((prev: any) => ({ ...prev, ...updatedClient }));
-      }
-      setIsEditModalOpen(false);
-      setSelectedClientForEdit(null);
-      toast.success('Cliente actualizado correctamente');
+      queryClient.invalidateQueries({ queryKey: ['client', selectedClient?.id] });
+      setSelectedClient((prev: any) => (prev ? { ...prev, ...updatedClient } : updatedClient));
+      toast.success('Datos del cliente actualizados');
     },
     onError: (err: any) => {
-      console.error('Error updating client:', err);
       const msg = err.response?.data?.message || err.message || 'Error al actualizar cliente';
       toast.error(msg);
     },
@@ -120,6 +112,8 @@ const ClientsPage = () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       toast.success('Cliente eliminado');
       setDeleteConfirm({ isOpen: false, clientId: null });
+      setSelectedClient(null);
+      setActiveSection('movimientos');
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Error al eliminar cliente');
@@ -137,19 +131,9 @@ const ClientsPage = () => {
       if (result?.client) {
         setSelectedClient(result.client);
       }
-      setIsPaymentModalOpen(false);
-      setIsDetailsModalOpen(true);
-      setPaymentData({
-        monto: '',
-        metodo: 'EFECTIVO',
-        referencia: '',
-        imputacion: 'BLANCO',
-        fecha: getLocalDateString(),
-        nro_cheque: '',
-        fecha_vto_cheque: '',
-        caja: '',
-      });
-      toast.success('Cobro registrado exitosamente');
+      setPaymentData(createEmptyPaymentData('BLANCO'));
+      setActiveSection('movimientos');
+      toast.success('Cobro registrado correctamente');
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || err.message || 'Error al registrar cobro');
@@ -164,7 +148,7 @@ const ClientsPage = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       queryClient.invalidateQueries({ queryKey: ['client', selectedClient?.id] });
-      toast.success('Movimiento deshecho exitosamente');
+      toast.success('Movimiento deshecho correctamente');
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || err.message || 'Error al deshacer movimiento');
@@ -172,16 +156,20 @@ const ClientsPage = () => {
   });
 
   const loadCreditMutation = useMutation({
-    mutationFn: async ({ clientId, data }: { clientId: number; data: any }) => {
-      return clientService.loadCredit(clientId, data);
+    mutationFn: async (data: any) => {
+      if (!selectedClient?.id) throw new Error('No hay cliente seleccionado');
+      return clientService.loadCredit(selectedClient.id, data);
     },
     onSuccess: (updatedClient, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       queryClient.invalidateQueries({ queryKey: ['client', updatedClient.id] });
       setSelectedClient((prev: any) => (prev?.id === updatedClient.id ? { ...prev, ...updatedClient } : prev));
-      setIsCreditModalOpen(false);
-      setSelectedClientForCredit(null);
-      toast.success(variables.data.imputar_a_deuda ? 'Saldo a favor imputado a la factura exitosamente' : 'Saldo a favor cargado correctamente');
+      setActiveSection('movimientos');
+      toast.success(
+        variables.imputar_a_deuda
+          ? 'Saldo a favor aplicado a la factura correctamente'
+          : 'Saldo a favor actualizado correctamente'
+      );
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || err.message || 'Error al actualizar el saldo a favor');
@@ -196,91 +184,64 @@ const ClientsPage = () => {
     onSuccess: (updatedClient) => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       queryClient.invalidateQueries({ queryKey: ['client', selectedClient?.id] });
-      setSelectedClient((prev: any) => ({ ...prev, ...updatedClient }));
-      setIsBalanceModalOpen(false);
-      toast.success('Deuda cargada correctamente');
+      setSelectedClient((prev: any) => (prev ? { ...prev, ...updatedClient } : updatedClient));
+      setActiveSection('movimientos');
+      toast.success('Saldo actualizado correctamente');
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || err.message || 'Error al actualizar saldos');
     },
   });
 
-  // ── Helpers de navegación y modales ──────────────────────────────────────
-  const handleOpenDetails = (client: Client) => {
+  // ── Helpers ──────────────────────────────────────────────────────────────
+  const handleSelectClient = (client: Client) => {
     setSelectedClient(client);
-    setIsDetailsModalOpen(true);
+    setActiveSection('movimientos');
     setIsCreateModalOpen(false);
-    setIsEditModalOpen(false);
-    setIsPaymentModalOpen(false);
-    setIsBalanceModalOpen(false);
+    const defaultImp =
+      isManagementUnlocked &&
+      Number(client.saldo_blanco || 0) >= -0.05 &&
+      Number(client.saldo_interno || 0) < -0.05
+        ? 'INTERNO'
+        : 'BLANCO';
+    setPaymentData(createEmptyPaymentData(defaultImp));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenEdit = (client: Client) => {
-    setSelectedClientForEdit(client);
-    setIsEditModalOpen(true);
-    setIsDetailsModalOpen(false);
-    setIsCreateModalOpen(false);
-    setIsPaymentModalOpen(false);
-    setIsBalanceModalOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleOpenPayment = (client: Client) => {
-    setSelectedClient(client);
-    const defaultImputacion = (Number(client.saldo_blanco || 0) >= -0.05 && Number(client.saldo_interno || 0) < -0.05)
-      ? 'INTERNO'
-      : 'BLANCO';
-    setPaymentData({
-      monto: '',
-      metodo: 'EFECTIVO',
-      referencia: '',
-      imputacion: defaultImputacion,
-      fecha: getLocalDateString(),
-      nro_cheque: '',
-      fecha_vto_cheque: '',
-      caja: '',
-    });
-    setIsPaymentModalOpen(true);
-    setIsDetailsModalOpen(false);
-    setIsBalanceModalOpen(false);
-    setIsCreateModalOpen(false);
-    setIsEditModalOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleOpenCredit = (client: Client, mode: 'add' | 'impute' = 'add') => {
-    setSelectedClient(client);
-    setSelectedClientForCredit(client);
-    setCreditModalMode(mode);
-    setIsCreditModalOpen(true);
-  };
-
-  const handleOpenBalance = (client: Client) => {
-    setSelectedClient(client);
-    setIsBalanceModalOpen(true);
-    setIsDetailsModalOpen(false);
-    setIsPaymentModalOpen(false);
-    setIsCreateModalOpen(false);
-    setIsEditModalOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleSectionChange = (section: ClientWorkspaceSection) => {
+    if (section === 'cobrar' && selectedClient) {
+      const defaultImp =
+        isManagementUnlocked &&
+        Number(selectedClient.saldo_blanco || 0) >= -0.05 &&
+        Number(selectedClient.saldo_interno || 0) < -0.05
+          ? 'INTERNO'
+          : 'BLANCO';
+      setPaymentData(createEmptyPaymentData(defaultImp));
+    }
+    if (section === 'favor') {
+      setCreditInitialMode('add');
+    }
+    setActiveSection(section);
   };
 
   const applyDebtToPayment = (item: any) => {
     const isVenta = item.type === 'venta';
-    const rawMonto = item.saldoPendiente !== undefined
-      ? Number(item.saldoPendiente)
-      : (isVenta ? Number(item.total_real_ars || item.monto_ars || 0) : Math.abs(Number(item.monto_ars || 0)));
+    const rawMonto =
+      item.saldoPendiente !== undefined
+        ? Number(item.saldoPendiente)
+        : isVenta
+          ? Number(item.total_real_ars || item.monto_ars || 0)
+          : Math.abs(Number(item.monto_ars || 0));
 
     const info = item.classification || getDocumentClassification(item);
-    const imputacion = (info.caracter === 'INTERNO' || item.tipo === 'INTERNO') ? 'INTERNO' : 'BLANCO';
+    const imputacion = info.caracter === 'INTERNO' || item.tipo === 'INTERNO' ? 'INTERNO' : 'BLANCO';
     const referencia = `Cobro ${info.title}`;
 
     setPaymentData({
       monto: rawMonto,
       metodo: 'EFECTIVO',
-      referencia: referencia,
-      imputacion: imputacion,
+      referencia,
+      imputacion,
       fecha: getLocalDateString(),
       nro_cheque: '',
       fecha_vto_cheque: '',
@@ -290,8 +251,7 @@ const ClientsPage = () => {
 
   const handleQuickPay = (item: any) => {
     applyDebtToPayment(item);
-    setIsDetailsModalOpen(false);
-    setIsPaymentModalOpen(true);
+    setActiveSection('cobrar');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -313,7 +273,9 @@ const ClientsPage = () => {
         ? Math.max(0, Number(selectedClient.saldo_a_favor_interno || 0))
         : Math.max(0, Number(selectedClient.saldo_a_favor_blanco ?? selectedClient.saldo_a_favor ?? 0));
       if (monto > available + 0.001) {
-        toast.error(`El monto ($${monto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}) supera el saldo a favor ${isInterno ? 'interno' : 'fiscal'} disponible ($${available.toLocaleString('es-AR', { minimumFractionDigits: 2 })})`);
+        toast.error(
+          `El monto ($${monto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}) supera el saldo a favor ${isInterno ? 'interno' : 'fiscal'} disponible ($${available.toLocaleString('es-AR', { minimumFractionDigits: 2 })})`
+        );
         return;
       }
     }
@@ -323,17 +285,24 @@ const ClientsPage = () => {
 
   const handleExportStatement = () => {
     if (!selectedClient || !clientDetails) return;
+    const rawSales = (clientDetails.sales || []).filter((s: any) => {
+      if (isManagementUnlocked) return true;
+      return !(String(s.tipo_comprobante || '').toLowerCase() === 'remito' && !s.cae);
+    });
+    const rawPayments = (clientDetails.payments || []).filter((p: any) => {
+      if (isManagementUnlocked) return true;
+      if (p.tipo === 'INTERNO') return false;
+      if (p.tipo === 'A_FAVOR' && /\[interno\]|\binterno\b/i.test(p.referencia || '')) return false;
+      return true;
+    });
     const history = [
-      ...(clientDetails.sales || []).map((s: any) => ({ ...s, tipo: 'FACTURACIÓN' })),
-      ...(clientDetails.payments || []).map((p: any) => ({ ...p, tipo: 'COBRO' })),
+      ...rawSales.map((s: any) => ({ ...s, tipo_original: s.tipo, tipo: 'FACTURACIÓN' })),
+      ...rawPayments.map((p: any) => ({ ...p, tipo_original: p.tipo, tipo: 'COBRO' })),
     ].sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
-    generateAccountStatementPDF(selectedClient, history);
+    generateAccountStatementPDF(clientDetails || selectedClient, history, {
+      showInternal: isManagementUnlocked,
+    });
   };
-
-  // Cálculo unificado de comprobantes pendientes para el selector del modal de cobro
-  const { pendingDebts } = useMemo(() => {
-    return processClientLedger(selectedClient, clientDetails);
-  }, [selectedClient, clientDetails]);
 
   if (isLoading) {
     return (
@@ -343,45 +312,58 @@ const ClientsPage = () => {
     );
   }
 
-  const anyModalActive = isCreateModalOpen || isEditModalOpen || isDetailsModalOpen || isPaymentModalOpen || isBalanceModalOpen || isCreditModalOpen;
-
   return (
-    <div className="animate-fade-in space-y-8">
-      {/* Encabezado Principal */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 border-b-2 border-slate-900 pb-6">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tight uppercase mb-1">
-            Clientes y Cuentas Corrientes
-          </h1>
-          <p className="text-slate-400 font-bold text-xs uppercase tracking-widest">
-            Directorio, Saldos Fiscales y Control de Cobranzas
-          </p>
-        </div>
+    <div className="animate-fade-in space-y-6">
+      {/* Encabezado Principal (solo visible cuando estamos en la lista o alta) */}
+      {!selectedClient && (
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b-2 border-slate-900 pb-5">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              Clientes y Cuentas Corrientes
+            </h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Hacé clic en cualquier cliente para ver sus facturas, cobrar o editar sus datos
+            </p>
+          </div>
 
-        {!anyModalActive && (
-          <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-            <div className="relative flex-1 sm:w-72">
-              <input
-                type="text"
-                placeholder="BUSCAR POR RAZÓN SOCIAL O CUIT..."
-                value={searchTerm}
-                onChange={(e) => setSearchBar(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 px-4 py-3 pl-10 text-xs font-bold uppercase outline-none focus:border-blue-600 transition-all text-slate-900"
-              />
-              <Search size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-            </div>
+          {!isCreateModalOpen && (
             <button
+              type="button"
               onClick={() => setIsCreateModalOpen(true)}
-              className="bg-blue-600 text-white px-6 py-3 font-black text-xs tracking-wider hover:bg-blue-700 transition-all flex items-center justify-center gap-2 uppercase shadow-sm cursor-pointer"
+              className="w-full md:w-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 rounded-lg font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer shrink-0"
             >
-              <Plus size={16} />
+              <Plus size={18} />
               Nuevo Cliente
             </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      {/* Modal: Alta de Cliente */}
+      {/* Buscador grande y cómodo en la lista */}
+      {!selectedClient && !isCreateModalOpen && (
+        <div className="relative">
+          <Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+          <input
+            type="text"
+            placeholder="Buscar cliente por nombre o CUIT..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full bg-white border-2 border-slate-300 focus:border-blue-600 rounded-xl pl-12 pr-10 py-3.5 text-base font-semibold text-slate-900 outline-none transition-all placeholder:text-slate-500 placeholder:font-normal shadow-xs"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm('')}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 p-1 cursor-pointer"
+              title="Limpiar búsqueda"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Alta de Cliente */}
       <ClientFormModal
         isOpen={isCreateModalOpen}
         mode="create"
@@ -390,91 +372,44 @@ const ClientsPage = () => {
         isPending={createMutation.isPending}
       />
 
-      {/* Modal: Edición de Cliente */}
-      <ClientFormModal
-        isOpen={isEditModalOpen}
-        mode="edit"
-        initialData={selectedClientForEdit}
-        onClose={() => {
-          setIsEditModalOpen(false);
-          setSelectedClientForEdit(null);
-        }}
-        onSubmit={(data) => updateMutation.mutate(data)}
-        isPending={updateMutation.isPending}
-      />
-
-      {/* Modal: Ficha Detallada de Cuenta Corriente */}
+      {/* Ventana Única del Cliente Seleccionado */}
       <ClientDetailModal
-        isOpen={isDetailsModalOpen}
+        isOpen={Boolean(selectedClient)}
         client={selectedClient}
         clientDetails={clientDetails}
         isLoadingDetails={isLoadingDetails}
-        onClose={() => setIsDetailsModalOpen(false)}
-        onEdit={(c) => handleOpenEdit(c)}
-        onOpenPayment={(c) => handleOpenPayment(c)}
-        onOpenBalance={(c) => handleOpenBalance(c)}
-        onOpenCredit={(c, mode) => handleOpenCredit(c, mode || 'add')}
-        onQuickPay={handleQuickPay}
-        onDeletePayment={(id) => deletePaymentMutation.mutate(id)}
-        onDownloadSale={(s) => generateSalePDF(s)}
-        onExportStatement={handleExportStatement}
-        isDeletePending={deletePaymentMutation.isPending}
-      />
-
-      {/* Modal: Cargar Deuda */}
-      <ClientBalanceModal
-        isOpen={isBalanceModalOpen}
-        client={selectedClient}
-        onClose={() => setIsBalanceModalOpen(false)}
-        onSubmit={(data) => updateBalanceMutation.mutate(data)}
-        isPending={updateBalanceMutation.isPending}
-      />
-
-      {/* Modal: Cargar Saldo a Favor */}
-      <ClientCreditModal
-        isOpen={isCreditModalOpen}
-        client={selectedClientForCredit}
-        pendingDebts={pendingDebts}
-        initialMode={creditModalMode}
+        activeSection={activeSection}
+        onSectionChange={handleSectionChange}
         onClose={() => {
-          setIsCreditModalOpen(false);
-          setSelectedClientForCredit(null);
+          setSelectedClient(null);
+          setActiveSection('movimientos');
         }}
-        onSubmit={(data) => {
-          if (selectedClientForCredit) {
-            loadCreditMutation.mutate({
-              clientId: selectedClientForCredit.id,
-              data,
-            });
-          }
-        }}
-        isPending={loadCreditMutation.isPending}
-      />
-
-      {/* Modal: Registrar Cobro */}
-      <ClientPaymentModal
-        isOpen={isPaymentModalOpen}
-        client={selectedClient}
-        pendingDebts={pendingDebts}
         paymentData={paymentData}
         setPaymentData={setPaymentData}
-        onClose={() => setIsPaymentModalOpen(false)}
-        onSubmit={handlePaymentSubmit}
-        onSelectDebt={(debt) => applyDebtToPayment(debt)}
-        isPending={paymentMutation.isPending}
+        onPaymentSubmit={handlePaymentSubmit}
+        onSelectDebtForPayment={applyDebtToPayment}
+        onQuickPay={handleQuickPay}
+        isPaymentPending={paymentMutation.isPending}
+        creditInitialMode={creditInitialMode}
+        onCreditSubmit={(data) => loadCreditMutation.mutate(data)}
+        isCreditPending={loadCreditMutation.isPending}
+        onBalanceSubmit={(data) => updateBalanceMutation.mutate(data)}
+        isBalancePending={updateBalanceMutation.isPending}
+        onUpdateClient={(data) => updateMutation.mutate(data)}
+        isUpdatePending={updateMutation.isPending}
+        onRequestDeleteClient={(id) => setDeleteConfirm({ isOpen: true, clientId: id })}
+        onDeletePayment={(id) => deletePaymentMutation.mutate(id)}
+        isDeletePaymentPending={deletePaymentMutation.isPending}
+        onDownloadSale={(s) => generateSalePDF(s)}
+        onExportStatement={handleExportStatement}
       />
 
-      {/* Tabla Principal de Clientes (Se oculta al abrir la ficha o menú de acciones) */}
-      {!anyModalActive && (
+      {/* Lista Simplificada de Clientes */}
+      {!selectedClient && !isCreateModalOpen && (
         <ClientsTable
           clients={clients}
           searchTerm={searchTerm}
-          onSelectClient={handleOpenDetails}
-          onOpenPayment={handleOpenPayment}
-          onOpenBalance={handleOpenBalance}
-        onOpenCredit={handleOpenCredit}
-          onEditClient={handleOpenEdit}
-          onDeleteClient={(id) => setDeleteConfirm({ isOpen: true, clientId: id })}
+          onSelectClient={handleSelectClient}
         />
       )}
 

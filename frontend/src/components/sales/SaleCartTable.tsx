@@ -1,4 +1,5 @@
-import { Plus, Trash2, PackageOpen } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { Plus, Trash2, PackageOpen, AlertCircle } from 'lucide-react';
 import { parseArgNumber } from '../../utils/format';
 
 export interface CartItem {
@@ -17,151 +18,309 @@ interface SaleCartTableProps {
   onUpdateItem: (id: string, field: keyof CartItem, value: any) => void;
   onRemoveItem: (id: string) => void;
   onAddManualItem: () => void;
+  onSetAllCurrency?: (moneda: 'USD' | 'ARS') => void;
+  focusFirstPriceSignal?: number;
+  stepNumber?: string;
+  title?: string;
 }
+
+const STANDARD_IVA_RATES = [21, 10.5, 27, 5, 2.5, 0];
 
 export const SaleCartTable = ({
   cart,
   cotizacion,
   onUpdateItem,
   onRemoveItem,
-  onAddManualItem
+  onAddManualItem,
+  onSetAllCurrency,
+  focusFirstPriceSignal = 0,
+  stepNumber = '2',
+  title = 'Artículos y Precios',
 }: SaleCartTableProps) => {
+  const priceRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // Al cargar un CSV, enfocar automáticamente el precio del primer artículo
+  useEffect(() => {
+    if (focusFirstPriceSignal > 0 && cart.length > 0) {
+      const firstId = cart[0].id;
+      setTimeout(() => {
+        const input = priceRefs.current[firstId];
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }, 80);
+    }
+  }, [focusFirstPriceSignal]);
+
+  const missingPricesCount = cart.filter((item) => parseArgNumber(item.precio) <= 0).length;
+  const allUsd = cart.length > 0 && cart.every((i) => i.moneda === 'USD');
+  const allArs = cart.length > 0 && cart.every((i) => i.moneda === 'ARS');
+
+  const handlePriceKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, index: number) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const nextItem = cart[index + 1];
+      if (nextItem) {
+        const nextInput = priceRefs.current[nextItem.id];
+        if (nextInput) {
+          nextInput.focus();
+          nextInput.select();
+        }
+      }
+    }
+  };
+
   return (
-    <section className="bg-white border border-slate-200 p-6 sm:p-8 rounded-sm shadow-sm space-y-6">
-      <div className="flex justify-between items-center border-b border-slate-200 pb-4">
-        <div>
-          <h2 className="text-xs font-black uppercase tracking-widest text-slate-900 flex items-center gap-2">
-            <span className="w-5 h-5 bg-slate-900 text-white rounded flex items-center justify-center text-[10px] font-black">
-              02
+    <section className="bg-white border border-slate-200 p-5 sm:p-6 rounded-lg shadow-xs space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-200 pb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2.5">
+            <span className="w-7 h-7 bg-slate-900 text-white rounded-full flex items-center justify-center text-sm font-black shrink-0">
+              {stepNumber}
             </span>
-            Artículos a Facturar
+            {title}
           </h2>
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">
-            {cart.length} {cart.length === 1 ? 'ítem cargado' : 'ítems cargados'}
-          </p>
+
+          {cart.length > 0 && (
+            <span className="text-sm font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full">
+              {cart.length} {cart.length === 1 ? 'ítem' : 'ítems'}
+            </span>
+          )}
+
+          {missingPricesCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-900 bg-amber-100 border border-amber-300 px-3 py-0.5 rounded-full">
+              <AlertCircle size={15} className="text-amber-700" />
+              {missingPricesCount === 1
+                ? 'Falta cargar 1 precio'
+                : `Faltan cargar ${missingPricesCount} precios`}
+            </span>
+          )}
         </div>
 
-        <button 
-          type="button"
-          onClick={onAddManualItem} 
-          className="text-xs font-black uppercase tracking-widest text-blue-600 hover:text-blue-800 flex items-center gap-1.5 px-3 py-1.5 rounded hover:bg-blue-50 transition-colors"
-        >
-          <Plus size={14} /> Agregar Manual
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {cart.length > 1 && onSetAllCurrency && (
+            <div className="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-md p-1">
+              <span className="text-xs font-bold text-slate-600 px-1.5">Todos:</span>
+              <button
+                type="button"
+                onClick={() => onSetAllCurrency('USD')}
+                className={`px-2.5 py-1 rounded text-xs font-extrabold transition-all cursor-pointer ${
+                  allUsd ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                U$D
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetAllCurrency('ARS')}
+                className={`px-2.5 py-1 rounded text-xs font-extrabold transition-all cursor-pointer ${
+                  allArs ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                ARS
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onAddManualItem}
+            className="text-sm font-extrabold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 flex items-center gap-1.5 px-3.5 py-2 rounded-md transition-colors cursor-pointer"
+          >
+            <Plus size={16} />
+            Agregar artículo
+          </button>
+        </div>
       </div>
 
       {cart.length === 0 ? (
-        <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-sm bg-slate-50/50">
-          <PackageOpen size={36} className="text-slate-300 mx-auto mb-2" />
-          <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
-            El carrito está vacío
+        <div className="text-center py-10 px-4 border-2 border-dashed border-slate-200 rounded-lg bg-slate-50/70 space-y-3">
+          <PackageOpen size={40} className="text-slate-400 mx-auto" />
+          <p className="text-base font-extrabold text-slate-800">
+            Todavía no hay artículos cargados
           </p>
-          <p className="text-[10px] text-slate-400 font-semibold mt-1">
-            Cargue un archivo CSV con la tirada o use el botón "+ Agregar Manual"
+          <p className="text-sm text-slate-600 max-w-md mx-auto">
+            Subí un archivo CSV arriba para cargar todo automáticamente, o agregá un artículo manualmente.
           </p>
+          <button
+            type="button"
+            onClick={onAddManualItem}
+            className="mt-2 inline-flex items-center gap-2 bg-slate-900 hover:bg-blue-600 text-white px-5 py-2.5 rounded-md font-bold text-sm transition-colors cursor-pointer"
+          >
+            <Plus size={16} />
+            Agregar artículo manual
+          </button>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse min-w-[650px]">
-            <thead>
-              <tr className="border-b border-slate-200 text-slate-400 text-[9px] font-black uppercase tracking-widest bg-slate-50">
-                <th className="py-2.5 px-3">Descripción</th>
-                <th className="py-2.5 px-2 text-center w-24">Cant. (KG)</th>
-                <th className="py-2.5 px-2 text-center w-20">Moneda</th>
-                <th className="py-2.5 px-2 text-right w-32">P. Unitario</th>
-                <th className="py-2.5 px-2 text-center w-20">% IVA</th>
-                <th className="py-2.5 px-2 text-right w-32">Subtotal ARS</th>
-                <th className="py-2.5 px-2 text-center w-10"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {cart.map((item) => {
-                const priceInArs = item.moneda === 'USD' 
-                  ? parseArgNumber(item.precio) * cotizacion 
-                  : parseArgNumber(item.precio);
-                const subtotalArs = parseArgNumber(item.cantidad) * priceInArs;
+        <div className="space-y-3">
+          <div className="overflow-x-auto -mx-1 px-1">
+            <table className="w-full text-left border-collapse min-w-[600px]">
+              <thead>
+                <tr className="border-b-2 border-slate-200 text-slate-700 text-xs font-extrabold bg-slate-50">
+                  <th className="py-2.5 px-2.5">Producto / Descripción</th>
+                  <th className="py-2.5 px-1.5 text-center w-20">Kilos</th>
+                  <th className="py-2.5 px-1.5 text-center w-24">Moneda</th>
+                  <th className="py-2.5 px-1.5 text-right w-32">Precio Unit.</th>
+                  <th className="py-2.5 px-1.5 text-center w-20">IVA</th>
+                  <th className="py-2.5 px-2 text-right w-32">Subtotal ARS</th>
+                  <th className="py-2.5 px-1 text-center w-10"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {cart.map((item, index) => {
+                  const precioNum = parseArgNumber(item.precio);
+                  const cantidadNum = parseArgNumber(item.cantidad);
+                  const priceInArs = item.moneda === 'USD' ? precioNum * cotizacion : precioNum;
+                  const subtotalArs = cantidadNum * priceInArs;
+                  const needsPrice = precioNum <= 0;
+                  const currentIva = parseArgNumber(item.iva_tasa);
+                  const ivaOptions = STANDARD_IVA_RATES.includes(currentIva)
+                    ? STANDARD_IVA_RATES
+                    : [currentIva, ...STANDARD_IVA_RATES];
 
-                return (
-                  <tr key={item.id} className="hover:bg-slate-50/80 transition-colors group">
-                    {/* Descripción */}
-                    <td className="py-2.5 px-3">
-                      <input 
-                        type="text" 
-                        value={item.descripcion}
-                        onChange={e => onUpdateItem(item.id, 'descripcion', e.target.value)}
-                        className="w-full bg-transparent border-b border-transparent focus:border-blue-600 outline-none font-bold text-slate-900 text-xs py-1"
-                        placeholder="Nombre del artículo / producto"
-                      />
-                    </td>
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`transition-colors ${needsPrice ? 'bg-amber-50/40' : 'hover:bg-slate-50'}`}
+                    >
+                      {/* Descripción */}
+                      <td className="py-3 px-2.5">
+                        <input
+                          type="text"
+                          value={item.descripcion}
+                          onChange={(e) => onUpdateItem(item.id, 'descripcion', e.target.value)}
+                          className="w-full bg-white border border-slate-300 focus:border-blue-600 rounded-md outline-none font-bold text-slate-900 text-sm py-2 px-3"
+                          placeholder="Ej: Ácido cítrico, Flete..."
+                        />
+                      </td>
 
-                    {/* Cantidad */}
-                    <td className="py-2.5 px-2">
-                      <input 
-                        type="text" 
-                        value={item.cantidad || ''}
-                        onChange={e => onUpdateItem(item.id, 'cantidad', e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded outline-none font-mono font-bold text-slate-900 text-xs text-center py-1"
-                        placeholder="0"
-                      />
-                    </td>
+                      {/* Cantidad */}
+                      <td className="py-3 px-2">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={item.cantidad}
+                          onChange={(e) => onUpdateItem(item.id, 'cantidad', e.target.value)}
+                          onFocus={(e) => e.target.select()}
+                          className="w-full bg-white border border-slate-300 focus:border-blue-600 rounded-md outline-none font-mono font-bold text-slate-900 text-sm text-center py-2 px-2"
+                          placeholder="1"
+                        />
+                      </td>
 
-                    {/* Moneda */}
-                    <td className="py-2.5 px-2">
-                      <select
-                        value={item.moneda}
-                        onChange={e => onUpdateItem(item.id, 'moneda', e.target.value)}
-                        className="w-full bg-slate-100 border border-slate-200 focus:border-blue-600 rounded outline-none font-bold text-slate-900 text-xs text-center py-1 cursor-pointer"
-                      >
-                        <option value="USD">U$D</option>
-                        <option value="ARS">ARS</option>
-                      </select>
-                    </td>
+                      {/* Moneda (1 clic) */}
+                      <td className="py-3 px-2">
+                        <div className="inline-flex w-full border border-slate-300 rounded-md overflow-hidden bg-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateItem(item.id, 'moneda', 'USD')}
+                            className={`flex-1 py-2 text-xs font-extrabold transition-colors cursor-pointer ${
+                              item.moneda === 'USD'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            U$D
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateItem(item.id, 'moneda', 'ARS')}
+                            className={`flex-1 py-2 text-xs font-extrabold transition-colors cursor-pointer ${
+                              item.moneda === 'ARS'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            ARS
+                          </button>
+                        </div>
+                      </td>
 
-                    {/* Precio */}
-                    <td className="py-2.5 px-2">
-                      <input 
-                        type="text" 
-                        value={item.precio || ''}
-                        onChange={e => onUpdateItem(item.id, 'precio', e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded outline-none font-mono font-bold text-slate-900 text-xs text-right py-1 px-2"
-                        placeholder="0.00"
-                      />
-                    </td>
+                      {/* Precio Unitario */}
+                      <td className="py-3 px-2">
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500 pointer-events-none">
+                            {item.moneda === 'USD' ? 'U$D' : '$'}
+                          </span>
+                          <input
+                            ref={(el) => {
+                              priceRefs.current[item.id] = el;
+                            }}
+                            type="text"
+                            inputMode="decimal"
+                            value={item.precio === 0 ? '' : item.precio}
+                            onChange={(e) => onUpdateItem(item.id, 'precio', e.target.value)}
+                            onFocus={(e) => e.target.select()}
+                            onKeyDown={(e) => handlePriceKeyDown(e, index)}
+                            className={`w-full rounded-md outline-none font-mono font-extrabold text-slate-900 text-base text-right py-2 pl-11 pr-2.5 transition-all ${
+                              needsPrice
+                                ? 'bg-amber-50 border-2 border-amber-400 focus:border-blue-600 focus:bg-white'
+                                : 'bg-white border border-slate-300 focus:border-blue-600'
+                            }`}
+                            placeholder="0,00"
+                          />
+                        </div>
+                      </td>
 
-                    {/* IVA % */}
-                    <td className="py-2.5 px-2">
-                      <input 
-                        type="text" 
-                        value={item.iva_tasa || ''}
-                        onChange={e => onUpdateItem(item.id, 'iva_tasa', e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded outline-none font-mono font-bold text-slate-900 text-xs text-center py-1"
-                        placeholder="21"
-                      />
-                    </td>
+                      {/* IVA % */}
+                      <td className="py-3 px-2">
+                        <select
+                          value={currentIva}
+                          onChange={(e) => onUpdateItem(item.id, 'iva_tasa', Number(e.target.value))}
+                          className="w-full bg-white border border-slate-300 focus:border-blue-600 rounded-md outline-none font-bold text-slate-900 text-sm text-center py-2 px-1 cursor-pointer"
+                        >
+                          {ivaOptions.map((rate) => (
+                            <option key={rate} value={rate}>
+                              {rate}%
+                            </option>
+                          ))}
+                        </select>
+                      </td>
 
-                    {/* Subtotal ARS */}
-                    <td className="py-2.5 px-2 text-right">
-                      <span className="font-mono font-bold text-slate-900 text-xs">
-                        ${subtotalArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </td>
+                      {/* Subtotal ARS */}
+                      <td className="py-3 px-3 text-right">
+                        <div className="font-mono font-extrabold text-slate-900 text-sm">
+                          ${subtotalArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
+                        {item.moneda === 'USD' && precioNum > 0 && (
+                          <div className="font-mono text-xs text-slate-600">
+                            U$D {(cantidadNum * precioNum).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </div>
+                        )}
+                      </td>
 
-                    {/* Remove Action */}
-                    <td className="py-2.5 px-2 text-center">
-                      <button 
-                        type="button"
-                        onClick={() => onRemoveItem(item.id)} 
-                        className="text-slate-300 hover:text-red-600 p-1 rounded transition-colors"
-                        title="Eliminar artículo"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      {/* Eliminar */}
+                      <td className="py-3 px-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => onRemoveItem(item.id)}
+                          className="text-slate-500 hover:text-red-600 hover:bg-red-50 p-2 rounded-md transition-colors cursor-pointer"
+                          title="Quitar artículo"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onAddManualItem}
+              className="text-sm font-bold text-slate-700 hover:text-blue-700 hover:bg-slate-100 px-3.5 py-2 rounded-md inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus size={16} />
+              Agregar otra línea
+            </button>
+            <p className="text-xs text-slate-600">
+              Consejo: apretá <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded font-mono font-bold text-slate-800">Enter</kbd> en el precio para saltar al siguiente artículo
+            </p>
+          </div>
         </div>
       )}
     </section>

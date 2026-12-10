@@ -10,7 +10,15 @@ export const validate = (schema: AnyZodObject) => {
         params: req.params,
       });
       if (parsed.body) req.body = parsed.body;
-      if (parsed.query) req.query = parsed.query;
+      if (parsed.query) {
+        // En Express 5 req.query es un getter read-only en IncomingMessage.prototype
+        Object.defineProperty(req, 'query', {
+          value: parsed.query,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      }
       if (parsed.params) req.params = parsed.params;
       next();
     } catch (error) {

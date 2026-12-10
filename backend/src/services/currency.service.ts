@@ -11,21 +11,38 @@ interface DolarApiResponse {
 }
 
 export class CurrencyService {
+  private static cachedRate: { value: number; expiresAt: number } | null = null;
+  private static readonly CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutos
+
   /**
-   * Obtiene la cotización del dólar oficial (venta) en tiempo real.
+   * Obtiene la cotización del dólar oficial (venta) con caché en memoria y timeout de red.
    * Si la API externa falla, utiliza el último valor guardado en la base de datos como respaldo.
    */
-  static async getDolarOficial(): Promise<number> {
+  static async getDolarOficial(forceRefresh: boolean = false): Promise<number> {
+    if (!forceRefresh && this.cachedRate && Date.now() < this.cachedRate.expiresAt) {
+      return this.cachedRate.value;
+    }
+
     try {
-      // Intentamos obtener el valor en tiempo real (DolarApi es el estándar gratuito más estable para BNA)
-      const response = await fetch('https://dolarapi.com/v1/dolares/oficial');
+      // Consultar DolarApi con timeout de 4.5s para no bloquear emisiones si la red externa demora
+      const response = await fetch('https://dolarapi.com/v1/dolares/oficial', {
+        signal: AbortSignal.timeout(4500),
+      });
       
       if (!response.ok) {
         throw new Error(`Error HTTP de la API de Dólar: ${response.status}`);
       }
 
       const data: DolarApiResponse = await response.json();
-      const cotizacionVenta = data.venta;
+      const cotizacionVenta = Number(data.venta);
+      if (!cotizacionVenta || isNaN(cotizacionVenta) || cotizacionVenta <= 0) {
+        throw new Error('Cotización inválida recibida de DolarApi');
+      }
+
+      this.cachedRate = {
+        value: cotizacionVenta,
+        expiresAt: Date.now() + this.CACHE_TTL_MS,
+      };
 
       // Actualizamos el respaldo en la base de datos de forma asíncrona (sin bloquear el flujo)
       this.updateFallbackRate(cotizacionVenta).catch(err => 

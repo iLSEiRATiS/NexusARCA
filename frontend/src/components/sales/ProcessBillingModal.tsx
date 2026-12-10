@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../services/api';
 import { toast } from 'sonner';
+import { usePrivacy } from '../../context/PrivacyContext';
 import { 
   ShieldCheck, 
   FileQuestion, 
@@ -35,6 +36,7 @@ export const ProcessBillingModal = ({
   onSuccess
 }: ProcessBillingModalProps) => {
   const queryClient = useQueryClient();
+  const { isManagementUnlocked } = usePrivacy();
 
   const [billingParams, setBillingParams] = useState({ 
     mode: 'ARCA', 
@@ -48,7 +50,10 @@ export const ProcessBillingModal = ({
     if (!sale) return;
 
     const initialPrices: Record<number, { price: number; currency: 'USD' | 'ARS' }> = {};
-    const splitRatio = sale.porcentaje_split !== undefined ? Number(sale.porcentaje_split) / 100 : 1;
+    const splitRatio =
+      isManagementUnlocked && sale.porcentaje_split !== undefined
+        ? Number(sale.porcentaje_split) / 100
+        : 1;
 
     sale.items?.forEach((item: any) => {
       const precioUsd = Number(item.precio_unitario_usd) || 0;
@@ -68,12 +73,16 @@ export const ProcessBillingModal = ({
     });
   }, [sale]);
 
+  const effectiveDolar = Number(dolarRate) || Number(sale?.cotizacion_dolar_usada) || 1000;
+
   const billMutation = useMutation({
     mutationFn: async () => {
       if (!sale) return;
       const res = await api.post(`/sales/${sale.id}/bill`, {
         ...billingParams,
-        cotizacion_usada: Number(dolarRate) || 1000
+        mode: isManagementUnlocked ? billingParams.mode : 'ARCA',
+        monto_interno: isManagementUnlocked ? undefined : 0,
+        cotizacion_usada: effectiveDolar
       });
       return res.data;
     },
@@ -93,24 +102,27 @@ export const ProcessBillingModal = ({
   });
 
   const calculateFinalTotal = useMemo(() => {
-    if (!sale || !dolarRate) return 0;
+    if (!sale) return 0;
+    const isRemitoMode = isManagementUnlocked && billingParams.mode === 'REMITO';
     
-    const dolar = Number(dolarRate);
     let total = (sale.items || []).reduce((acc: number, item: any) => {
       const config = billingParams.customPrices[item.id];
       if (!config || config.price === '') return acc;
 
       const priceInArs = config.currency === 'USD' 
-        ? Number(config.price) * dolar
+        ? Number(config.price) * effectiveDolar
         : Number(config.price);
       
-      const itemTotal = priceInArs * Number(item.cantidad) * (1 + Number(item.iva_tasa || 21) / 100);
+      const ivaTasa = isRemitoMode ? 0 : Number(item.iva_tasa ?? 21);
+      const itemTotal = priceInArs * Number(item.cantidad) * (1 + ivaTasa / 100);
       return acc + itemTotal;
     }, 0);
 
-    total += (billingParams.percepciones_iibb_ars || 0) + (billingParams.percepciones_iva_ars || 0);
+    if (!isRemitoMode) {
+      total += (billingParams.percepciones_iibb_ars || 0) + (billingParams.percepciones_iva_ars || 0);
+    }
     return total;
-  }, [sale, billingParams.customPrices, billingParams.percepciones_iibb_ars, billingParams.percepciones_iva_ars, dolarRate]);
+  }, [sale, billingParams.customPrices, billingParams.percepciones_iibb_ars, billingParams.percepciones_iva_ars, billingParams.mode, isManagementUnlocked, effectiveDolar]);
 
   const tipoComprobanteAEmitir = useMemo(() => {
     if (!sale) return '';
@@ -195,9 +207,10 @@ export const ProcessBillingModal = ({
               {sale.items?.map((item: any) => {
                 const config = billingParams.customPrices[item.id];
                 const pArs = config?.currency === 'USD' 
-                  ? Number(config?.price || 0) * Number(dolarRate || 0) 
+                  ? Number(config?.price || 0) * effectiveDolar
                   : Number(config?.price || 0);
-                const subtotalConIva = pArs * Number(item.cantidad) * (1 + Number(item.iva_tasa || 21) / 100);
+                const itemIva = (isManagementUnlocked && billingParams.mode === 'REMITO') ? 0 : Number(item.iva_tasa ?? 21);
+                const subtotalConIva = pArs * Number(item.cantidad) * (1 + itemIva / 100);
 
                 return (
                   <div key={item.id} className="bg-white border border-slate-200 p-4 rounded-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 hover:border-blue-500 transition-all shadow-sm">
@@ -206,7 +219,7 @@ export const ProcessBillingModal = ({
                       <div className="flex items-center gap-2 text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-1">
                         <span>CANT: <strong className="text-slate-800">{item.cantidad}</strong></span>
                         <span>•</span>
-                        <span>IVA: <strong className="text-slate-800">{Number(item.iva_tasa || 21).toFixed(0)}%</strong></span>
+                        <span>IVA: <strong className="text-slate-800">{itemIva % 1 === 0 ? itemIva.toFixed(0) : itemIva.toFixed(1)}%</strong></span>
                       </div>
                     </div>
 
@@ -219,8 +232,8 @@ export const ProcessBillingModal = ({
                             const currentPrice = Number(billingParams.customPrices[item.id]?.price || 0);
                             const currentCurrency = billingParams.customPrices[item.id]?.currency || 'ARS';
                             let newPrice = currentPrice;
-                            if (currentCurrency === 'ARS' && Number(dolarRate) > 0) {
-                              newPrice = Number((currentPrice / Number(dolarRate)).toFixed(2));
+                            if (currentCurrency === 'ARS' && effectiveDolar > 0) {
+                              newPrice = Number((currentPrice / effectiveDolar).toFixed(2));
                             }
                             setBillingParams({
                               ...billingParams, 
@@ -238,7 +251,7 @@ export const ProcessBillingModal = ({
                             const currentCurrency = billingParams.customPrices[item.id]?.currency || 'ARS';
                             let newPrice = currentPrice;
                             if (currentCurrency === 'USD') {
-                              newPrice = Number((currentPrice * Number(dolarRate)).toFixed(2));
+                              newPrice = Number((currentPrice * effectiveDolar).toFixed(2));
                             }
                             setBillingParams({
                               ...billingParams, 
@@ -333,21 +346,21 @@ export const ProcessBillingModal = ({
           </div>
 
           {/* Modalidad de Emisión */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className={`grid grid-cols-1 ${isManagementUnlocked ? 'sm:grid-cols-2' : ''} gap-4`}>
             <button 
               type="button"
               onClick={() => setBillingParams({...billingParams, mode: 'ARCA'})}
               className={`p-5 rounded-sm border-2 transition-all text-left flex items-start gap-4 ${
-                billingParams.mode === 'ARCA' 
+                billingParams.mode === 'ARCA' || !isManagementUnlocked
                   ? 'border-blue-600 bg-blue-50/50 shadow-md' 
                   : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <div className={`p-2.5 rounded ${billingParams.mode === 'ARCA' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              <div className={`p-2.5 rounded ${billingParams.mode === 'ARCA' || !isManagementUnlocked ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
                 <ShieldCheck size={24} />
               </div>
               <div>
-                <p className={`font-black text-sm uppercase tracking-tight ${billingParams.mode === 'ARCA' ? 'text-blue-900' : 'text-slate-900'}`}>
+                <p className={`font-black text-sm uppercase tracking-tight ${billingParams.mode === 'ARCA' || !isManagementUnlocked ? 'text-blue-900' : 'text-slate-900'}`}>
                   Factura Oficial ARCA
                 </p>
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-1">
@@ -356,27 +369,29 @@ export const ProcessBillingModal = ({
               </div>
             </button>
 
-            <button 
-              type="button"
-              onClick={() => setBillingParams({...billingParams, mode: 'REMITO'})}
-              className={`p-5 rounded-sm border-2 transition-all text-left flex items-start gap-4 ${
-                billingParams.mode === 'REMITO' 
-                  ? 'border-slate-900 bg-slate-100 shadow-md' 
-                  : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
-            >
-              <div className={`p-2.5 rounded ${billingParams.mode === 'REMITO' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'}`}>
-                <FileQuestion size={24} />
-              </div>
-              <div>
-                <p className={`font-black text-sm uppercase tracking-tight ${billingParams.mode === 'REMITO' ? 'text-slate-900' : 'text-slate-900'}`}>
-                  Remito Interno
-                </p>
-                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-1">
-                  Documento operativo de entrega sin envío fiscal a AFIP
-                </p>
-              </div>
-            </button>
+            {isManagementUnlocked && (
+              <button 
+                type="button"
+                onClick={() => setBillingParams({...billingParams, mode: 'REMITO'})}
+                className={`p-5 rounded-sm border-2 transition-all text-left flex items-start gap-4 ${
+                  billingParams.mode === 'REMITO' 
+                    ? 'border-slate-900 bg-slate-100 shadow-md' 
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className={`p-2.5 rounded ${billingParams.mode === 'REMITO' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                  <FileQuestion size={24} />
+                </div>
+                <div>
+                  <p className={`font-black text-sm uppercase tracking-tight ${billingParams.mode === 'REMITO' ? 'text-slate-900' : 'text-slate-900'}`}>
+                    Remito Interno
+                  </p>
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-1">
+                    Documento operativo de entrega sin envío fiscal a AFIP
+                  </p>
+                </div>
+              </button>
+            )}
           </div>
 
           {/* Impactar Cuenta Corriente */}

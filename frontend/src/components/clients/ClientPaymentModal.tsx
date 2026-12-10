@@ -17,6 +17,7 @@ export interface PaymentDataState {
 
 interface ClientPaymentModalProps {
   isOpen: boolean;
+  embedded?: boolean;
   client: Client | null;
   pendingDebts: any[];
   paymentData: PaymentDataState;
@@ -29,6 +30,7 @@ interface ClientPaymentModalProps {
 
 export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
   isOpen,
+  embedded = false,
   client,
   pendingDebts,
   paymentData,
@@ -46,8 +48,8 @@ export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
   const deudaInterno = rawInterno < -0.05 ? Math.abs(rawInterno) : 0;
   const deudaTotal = saldoFiscalPendiente + deudaInterno;
 
-  // En Modo Fiscal Oficial, sólo se muestran deudas fiscales a menos que no haya deuda fiscal y sí deuda interna o se esté imputando a interno
-  const visibleDebts = (isManagementUnlocked || paymentData.imputacion === 'INTERNO' || saldoFiscalPendiente <= 0.05
+  // En Modo Fiscal Oficial, mostrar ESTRICTAMENTE deudas fiscales (sin revelar nada interno)
+  const visibleDebts = (isManagementUnlocked
     ? pendingDebts
     : pendingDebts.filter((d) => d.classification?.caracter === 'FISCAL' || d.tipo === 'BLANCO')
   ).filter((d) => {
@@ -56,6 +58,13 @@ export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
     const saldo = Number(d.saldoPendiente ?? d.monto ?? 0);
     return sectorDebt > 0.05 && saldo > 0.05 && !d.isPaid;
   });
+
+  // Si se bloquea Modo Gestión, forzar imputación fiscal (BLANCO)
+  useEffect(() => {
+    if (!isManagementUnlocked && paymentData.imputacion === 'INTERNO') {
+      setPaymentData((prev) => ({ ...prev, imputacion: 'BLANCO' }));
+    }
+  }, [isManagementUnlocked, paymentData.imputacion, setPaymentData]);
 
   const [selectedDebtId, setSelectedDebtId] = useState<string>('');
 
@@ -106,54 +115,58 @@ export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
   const isCheque = paymentData.metodo === 'CHEQUE' || paymentData.metodo === 'CHEQUE_ELECTRONICO';
 
   return (
-    <div className="bg-white border border-slate-200 shadow-sm animate-fade-in">
-      {/* Header */}
-      <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center">
-        <div>
-          <div className="flex items-center gap-2">
-            <DollarSign size={18} className="text-emerald-400" />
-            <h2 className="text-lg font-black uppercase tracking-wider">Registrar Cobro</h2>
-          </div>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mt-0.5">
-            {client.razon_social} <span className="text-slate-500">({client.cuit})</span>
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
-        >
-          <X size={14} />
-          Cerrar y Volver
-        </button>
-      </div>
-
-      <form onSubmit={onSubmit} className="p-6 sm:p-8 space-y-6 bg-slate-50">
-        {/* Resumen de deuda */}
-        <div className="p-4 bg-white border border-slate-200 flex justify-between items-center shadow-sm">
+    <div className={embedded ? 'animate-fade-in' : 'bg-white border border-slate-200 shadow-sm animate-fade-in'}>
+      {/* Header (solo en modo pantalla independiente) */}
+      {!embedded && (
+        <div className="bg-slate-900 px-6 py-5 text-white flex justify-between items-center">
           <div>
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">
-              {isManagementUnlocked || saldoFiscalPendiente <= 0.05 ? 'Deuda Total Pendiente' : 'Saldo Fiscal Pendiente'}
-            </span>
-            <span className="text-xl font-black text-slate-900">
-              ${(isManagementUnlocked || saldoFiscalPendiente <= 0.05 ? deudaTotal : saldoFiscalPendiente).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
+            <div className="flex items-center gap-2">
+              <DollarSign size={18} className="text-emerald-400" />
+              <h2 className="text-lg font-black uppercase tracking-wider">Registrar Cobro</h2>
+            </div>
+            <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mt-0.5">
+              {client.razon_social} <span className="text-slate-500">({client.cuit})</span>
+            </p>
           </div>
-          <div className="text-right">
-            {isManagementUnlocked || deudaInterno > 0.05 ? (
-              <>
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Remitos / Gestión</span>
-                <span className="text-xl font-black text-slate-900">
-                  ${deudaInterno.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 uppercase">
-                Modo Fiscal Oficial
-              </span>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-300 hover:text-white transition-colors text-xs font-bold uppercase tracking-wider border border-slate-700 px-4 py-2 hover:border-slate-500 flex items-center gap-1.5 cursor-pointer"
+          >
+            <X size={14} />
+            Cerrar y Volver
+          </button>
         </div>
+      )}
+
+      <form onSubmit={onSubmit} className={embedded ? 'space-y-6' : 'p-6 sm:p-8 space-y-6 bg-slate-50'}>
+        {/* Resumen de deuda (oculto si está embebido porque ya se ve arriba en las tarjetas) */}
+        {!embedded && (
+          <div className="p-4 bg-white border border-slate-200 flex justify-between items-center shadow-sm">
+            <div>
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                {isManagementUnlocked ? 'Deuda Total Pendiente' : 'Saldo Fiscal Pendiente'}
+              </span>
+              <span className="text-xl font-black text-slate-900">
+                ${(isManagementUnlocked ? deudaTotal : saldoFiscalPendiente).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div className="text-right">
+              {isManagementUnlocked ? (
+                <>
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Remitos / Gestión</span>
+                  <span className="text-xl font-black text-slate-900">
+                    ${deudaInterno.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 uppercase">
+                  Modo Fiscal Oficial
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* ── 1. N° COMPROBANTE / RECIBO / REF & FECHA DEL COBRO ── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -257,7 +270,7 @@ export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
         </div>
 
         {/* ── 2. MÉTODO DE PAGO E IMPUTACIÓN CONTABLE ── */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className={`grid grid-cols-1 ${isManagementUnlocked ? 'sm:grid-cols-2' : ''} gap-4`}>
           <div>
             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
               Método de Pago
@@ -299,27 +312,29 @@ export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
               <option value="CHEQUE">Cheque Físico</option>
               <option value="CHEQUE_ELECTRONICO">Cheque Electrónico (E-Cheq)</option>
               <option value="SALDO_A_FAVOR">
-                Saldo a Favor ({paymentData.imputacion === 'INTERNO' ? `Disponible Interno: $${saldoInternoFavor.toLocaleString('es-AR', { minimumFractionDigits: 2 })}` : `Disponible Fiscal: $${saldoFiscalFavor.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`})
+                Saldo a Favor ({isManagementUnlocked && paymentData.imputacion === 'INTERNO' ? `Disponible Interno: $${saldoInternoFavor.toLocaleString('es-AR', { minimumFractionDigits: 2 })}` : `Disponible: $${saldoFiscalFavor.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`})
               </option>
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-              Imputación Contable
-            </label>
-            <select
-              value={paymentData.imputacion === 'INTERNO' ? 'INTERNO' : 'BLANCO'}
-              onChange={(e) => setPaymentData({ ...paymentData, imputacion: e.target.value })}
-              className="w-full bg-white border border-slate-200 rounded-none px-3 py-3 font-bold text-slate-900 focus:border-blue-600 outline-none uppercase text-xs cursor-pointer"
-            >
-              <option value="BLANCO">
-                Solo Fiscal (Oficial ARCA)
-              </option>
-              <option value="INTERNO">
-                Solo Remitos / Gestión Comercial
-              </option>
-            </select>
-          </div>
+          {isManagementUnlocked && (
+            <div>
+              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                Imputación Contable
+              </label>
+              <select
+                value={paymentData.imputacion === 'INTERNO' ? 'INTERNO' : 'BLANCO'}
+                onChange={(e) => setPaymentData({ ...paymentData, imputacion: e.target.value })}
+                className="w-full bg-white border border-slate-200 rounded-none px-3 py-3 font-bold text-slate-900 focus:border-blue-600 outline-none uppercase text-xs cursor-pointer"
+              >
+                <option value="BLANCO">
+                  Solo Fiscal (Oficial ARCA)
+                </option>
+                <option value="INTERNO">
+                  Solo Remitos / Gestión Comercial
+                </option>
+              </select>
+            </div>
+          )}
         </div>
 
         {/* ── SECCIÓN ESPECÍFICA PARA CHEQUES (FÍSICO O ELECTRÓNICO) ── */}
