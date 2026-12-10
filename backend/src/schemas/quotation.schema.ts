@@ -22,3 +22,9 @@ export const updateQuotationStatusSchema = z.object({
     })
   })
 });
+
+export const convertQuotationSchema = z.object({
+  body: z.object({
+    tipo_comprobante: z.enum(['Factura A', 'Factura B', 'Remito']).default('Factura A')
+  })
+});

@@ -82,12 +82,17 @@ const QuotationsPage = () => {
   const convertToSaleMutation = useMutation({
     mutationFn: ({ id, tipo_comprobante }: { id: number; tipo_comprobante: string }) =>
       quotationService.convertToSale(id, { tipo_comprobante }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['quotations'] });
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['clients'] });
+      queryClient.invalidateQueries({ queryKey: ['client'] });
       setConvertConfirm({ isOpen: false, quotation: null, tipoComprobante: 'Factura A' });
-      toast.success('Presupuesto convertido a factura correctamente');
+      toast.success(
+        variables.tipo_comprobante === 'Remito'
+          ? 'Presupuesto convertido a Remito Interno (REM) sin IVA y cargado al cliente'
+          : 'Presupuesto convertido a factura correctamente'
+      );
     },
     onError: (err: any) => {
       setConvertConfirm({ isOpen: false, quotation: null, tipoComprobante: 'Factura A' });
@@ -517,15 +522,28 @@ const QuotationsPage = () => {
         </>
       )}
 
-      {/* Modal Confirmación Conversión a Factura */}
+      {/* Modal Confirmación Conversión a Factura o Remito */}
       <ConfirmModal
         isOpen={convertConfirm.isOpen}
-        title={`¿CONVERTIR A ${convertConfirm.tipoComprobante.toUpperCase()}?`}
+        title={
+          convertConfirm.tipoComprobante === 'Remito'
+            ? '¿CONVERTIR A REMITO INTERNO (REM)?'
+            : `¿CONVERTIR A ${convertConfirm.tipoComprobante.toUpperCase()}?`
+        }
         message={
           convertConfirm.quotation
-            ? `Se emitirá una ${convertConfirm.tipoComprobante} oficial ante ARCA para ${
-                convertConfirm.quotation.client?.razon_social || 'el cliente'
-              } por ${formatPesos(convertConfirm.quotation.total_real_ars)}. ¿Querés continuar?`
+            ? convertConfirm.tipoComprobante === 'Remito'
+              ? `Se generará un Remito Interno (REM) sin IVA para ${
+                  convertConfirm.quotation.client?.razon_social || 'el cliente'
+                } por el importe neto (${formatPesos(
+                  (convertConfirm.quotation.items || []).reduce(
+                    (acc: number, it: any) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_ars || 0),
+                    0
+                  )
+                )}) y se cargará en su saldo interno (sin envío a ARCA). ¿Querés continuar?`
+              : `Se emitirá una ${convertConfirm.tipoComprobante} oficial ante ARCA para ${
+                  convertConfirm.quotation.client?.razon_social || 'el cliente'
+                } por ${formatPesos(convertConfirm.quotation.total_real_ars)}. ¿Querés continuar?`
             : ''
         }
         onConfirm={() => {
@@ -539,7 +557,11 @@ const QuotationsPage = () => {
         onCancel={() =>
           setConvertConfirm({ isOpen: false, quotation: null, tipoComprobante: 'Factura A' })
         }
-        confirmText={`SÍ, EMITIR ${convertConfirm.tipoComprobante.toUpperCase()}`}
+        confirmText={
+          convertConfirm.tipoComprobante === 'Remito'
+            ? 'SÍ, GENERAR REMITO (REM)'
+            : `SÍ, EMITIR ${convertConfirm.tipoComprobante.toUpperCase()}`
+        }
       />
 
       {/* Modal Confirmación Eliminación */}

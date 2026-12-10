@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Quotation } from '../../services/quotationService';
 import { generateQuotationPDF } from '../../services/pdfService';
+import { usePrivacy } from '../../context/PrivacyContext';
 
 interface QuotationDetailViewProps {
   quotation: Quotation;
@@ -37,6 +38,7 @@ export const QuotationDetailView: React.FC<QuotationDetailViewProps> = ({
   isStatusPending = false,
   isConvertPending = false,
 }) => {
+  const { isManagementUnlocked } = usePrivacy();
   const defaultTipoFactura = ['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(
     quotation.client?.condicion_iva || ''
   )
@@ -156,33 +158,49 @@ export const QuotationDetailView: React.FC<QuotationDetailViewProps> = ({
             <h3 className="text-base font-extrabold text-slate-900">Acciones del Presupuesto</h3>
             <p className="text-sm text-slate-600 mt-0.5">
               {quotation.estado === 'CONVERTIDO'
-                ? 'Este presupuesto ya fue convertido en una factura real.'
+                ? 'Este presupuesto ya fue convertido en un comprobante.'
                 : quotation.estado === 'RECHAZADO'
                   ? 'Este presupuesto está marcado como rechazado. Podés volver a aceptarlo si el cliente cambia de opinión.'
-                  : `Podés convertirlo directamente a ${defaultTipoFactura} ante ARCA o actualizar su estado.`}
+                  : isManagementUnlocked
+                    ? `Podés convertirlo a ${defaultTipoFactura} ante ARCA o pasarlo a Remito Interno (REM) sin IVA.`
+                    : `Podés convertirlo directamente a ${defaultTipoFactura} ante ARCA o actualizar su estado.`}
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2.5">
             {canConvert && (
-              <button
-                type="button"
-                onClick={() => onRequestConvert(quotation, defaultTipoFactura)}
-                disabled={isConvertPending}
-                className="flex-1 min-w-[200px] bg-blue-600 hover:bg-blue-700 text-white py-3.5 px-5 rounded-lg font-black text-sm flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {isConvertPending ? (
-                  <>
-                    <Loader2 size={18} className="animate-spin" />
-                    Emitiendo {defaultTipoFactura}...
-                  </>
-                ) : (
-                  <>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onRequestConvert(quotation, defaultTipoFactura)}
+                  disabled={isConvertPending}
+                  className="flex-1 min-w-[200px] bg-blue-600 hover:bg-blue-700 text-white py-3.5 px-5 rounded-lg font-black text-sm flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isConvertPending ? (
+                    <>
+                      <Loader2 size={18} className="animate-spin" />
+                      Emitiendo {defaultTipoFactura}...
+                    </>
+                  ) : (
+                    <>
+                      <ArrowRight size={18} />
+                      Convertir a {defaultTipoFactura}
+                    </>
+                  )}
+                </button>
+
+                {isManagementUnlocked && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestConvert(quotation, 'Remito')}
+                    disabled={isConvertPending}
+                    className="flex-1 min-w-[200px] bg-slate-900 hover:bg-purple-700 text-white py-3.5 px-5 rounded-lg font-black text-sm flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+                  >
                     <ArrowRight size={18} />
-                    Convertir a {defaultTipoFactura}
-                  </>
+                    Convertir a Remito (REM)
+                  </button>
                 )}
-              </button>
+              </>
             )}
 
             {quotation.estado === 'PENDIENTE' && (
