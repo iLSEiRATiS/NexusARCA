@@ -124,7 +124,7 @@ const PrivacyNavbarBadge = () => {
 
 const Layout = ({ children }: { children: React.ReactNode }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const { handleSecretClick } = usePrivacy();
+  const { handleSecretClick, isManagementUnlocked } = usePrivacy();
   const location = useLocation();
   const isLogin = location.pathname === '/login';
 
@@ -172,7 +172,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         <div className="hidden lg:flex items-center gap-1">
           <NavLink to="/" icon={<LayoutDashboard size={15} />}>Inicio</NavLink>
           <NavLink to="/facturacion" icon={<FileText size={15} />}>Facturas ARCA</NavLink>
-          <NavLink to="/cotizaciones" icon={<Calculator size={15} />}>Presupuestos</NavLink>
+          {isManagementUnlocked && (
+            <NavLink to="/cotizaciones" icon={<Calculator size={15} />}>Presupuestos</NavLink>
+          )}
           <NavLink to="/clientes" icon={<Users size={15} />}>Clientes</NavLink>
           <NavLink to="/configuracion" icon={<Settings size={15} />}>Config</NavLink>
 
@@ -254,7 +256,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           </Link>
           <NavLink to="/" icon={<LayoutDashboard size={16} />} onClick={() => setIsMenuOpen(false)}>Inicio</NavLink>
           <NavLink to="/facturacion" icon={<FileText size={16} />} onClick={() => setIsMenuOpen(false)}>Facturas ARCA</NavLink>
-          <NavLink to="/cotizaciones" icon={<Calculator size={16} />} onClick={() => setIsMenuOpen(false)}>Presupuestos</NavLink>
+          {isManagementUnlocked && (
+            <NavLink to="/cotizaciones" icon={<Calculator size={16} />} onClick={() => setIsMenuOpen(false)}>Presupuestos</NavLink>
+          )}
           <NavLink to="/clientes" icon={<Users size={16} />} onClick={() => setIsMenuOpen(false)}>Clientes</NavLink>
           <NavLink to="/configuracion" icon={<Settings size={16} />} onClick={() => setIsMenuOpen(false)}>Configuración</NavLink>
           <div className="pt-2 border-t border-slate-100 flex justify-between items-center mt-2">

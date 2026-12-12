@@ -27,6 +27,7 @@ import { generateSalePDF } from '../services/pdfService';
 import api from '../services/api';
 import { parseArgNumber } from '../utils/format';
 import type { ParsedCsvResult } from '../utils/csvParser';
+import { usePrivacy } from '../context/PrivacyContext';
 import { SaleCartTable, type CartItem } from '../components/sales/SaleCartTable';
 import { ClientSearchInput } from '../components/sales/ClientSearchInput';
 import { QuickClientModal } from '../components/sales/QuickClientModal';
@@ -42,6 +43,7 @@ const CONDICION_IVA_LABELS: Record<string, string> = {
 
 const NewSalePage = () => {
   const queryClient = useQueryClient();
+  const { isManagementUnlocked } = usePrivacy();
 
   const [fechaVtoPago, setFechaVtoPago] = useState('');
   const [clientCuit, setClientCuit] = useState('');
@@ -89,6 +91,13 @@ const NewSalePage = () => {
     : cotizacionBna;
   const dolarManualInvalido = usarDolarManual && parsedDolarManual <= 0;
 
+  // Si no está en Modo Gestión (PIN), forzar Factura A y ocultar Presupuesto
+  useEffect(() => {
+    if (!isManagementUnlocked && tipoComprobante === 'Remito') {
+      setTipoComprobante('Factura A');
+    }
+  }, [isManagementUnlocked, tipoComprobante]);
+
   // Búsqueda y selección de cliente
   const cleanInputCuit = clientCuit.replace(/[-\s.]/g, '');
   const selectedClient = clients?.find((c: any) => {
@@ -114,13 +123,14 @@ const NewSalePage = () => {
     if (selectedClient) {
       setUnmatchedCsvClient(null);
       setTipoComprobante((prev) => {
+        if (!isManagementUnlocked) return 'Factura A';
         if (prev === 'Remito') return prev;
         return ['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(selectedClient.condicion_iva)
           ? 'Factura A'
           : 'Remito';
       });
     }
-  }, [selectedClient?.id, selectedClient?.condicion_iva]);
+  }, [selectedClient?.id, selectedClient?.condicion_iva, isManagementUnlocked]);
 
   const isFacturaADisabled =
     selectedClient && !['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(selectedClient.condicion_iva);
@@ -347,8 +357,8 @@ const NewSalePage = () => {
   const hasAdvancedValues =
     parseArgNumber(percepcionIIBB) > 0 || parseArgNumber(percepcionIVA) > 0 || Boolean(fechaVtoPago);
 
-  // Opciones únicas de comprobante: Factura A (Oficial ARCA) o Presupuesto (REM sin IVA)
-  const availableTypes = ['Factura A', 'Remito'];
+  // En Modo Gestión (PIN): Factura A o Presupuesto (REM). Fuera de Modo Gestión: únicamente Factura A.
+  const availableTypes = isManagementUnlocked ? ['Factura A', 'Remito'] : ['Factura A'];
 
   if (isLoadingClients) {
     return (
@@ -559,7 +569,7 @@ const NewSalePage = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={`grid gap-3 ${availableTypes.length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 {availableTypes.map((t) => {
                   const disabled = t === 'Factura A' && isFacturaADisabled;
                   const active = tipoComprobante === t;

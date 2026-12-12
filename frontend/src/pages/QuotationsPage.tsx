@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Navigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   Search,
@@ -15,6 +16,7 @@ import api from '../services/api';
 import { SalesTable } from '../components/sales/SalesTable';
 import { SaleDetailView } from '../components/sales/SaleDetailView';
 import ConfirmModal from '../components/ConfirmModal';
+import { usePrivacy } from '../context/PrivacyContext';
 
 type RemFilter = 'TODOS' | 'EMITIDOS' | 'ANULADOS';
 
@@ -27,6 +29,7 @@ const formatPesos = (val: number) =>
   })}`;
 
 const QuotationsPage = () => {
+  const { isManagementUnlocked } = usePrivacy();
   const queryClient = useQueryClient();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -41,6 +44,7 @@ const QuotationsPage = () => {
       const res = await api.get('/sales', { params: { limit: 1000 } });
       return res.data;
     },
+    enabled: isManagementUnlocked,
   });
 
   const annulRemMutation = useMutation({
@@ -126,6 +130,11 @@ const QuotationsPage = () => {
       );
     });
   }, [remSales, searchTerm, statusFilter]);
+
+  // Sin Modo Gestión (PIN) no se permite acceder a Presupuestos
+  if (!isManagementUnlocked) {
+    return <Navigate to="/facturacion" replace />;
+  }
 
   return (
     <div className="animate-fade-in space-y-6">
