@@ -95,6 +95,7 @@ model Sale {
   
   total_real_ars         Decimal        
   cotizacion_dolar_usada Decimal       
+  mostrar_monto_usd      Boolean       @default(true)       
   
   monto_facturado_ars    Decimal        
   monto_no_facturado_ars Decimal        

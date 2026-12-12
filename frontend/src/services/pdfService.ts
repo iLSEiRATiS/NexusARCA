@@ -52,8 +52,9 @@ const CONDICION_IVA_LABELS: Record<string, string> = {
 };
 
 // ─── GENERADOR DE QR AFIP ─────────────────────────────────────────────────────
-async function generateAfipQR(sale: any, emisor: EmisorConfig): Promise<string> {
+async function generateAfipQR(sale: any, emisor: EmisorConfig, cbteNumeroOverride?: number): Promise<string> {
   const cbte = CBTE_TIPO_MAP[sale.tipo_comprobante] || { numero: 6, letra: 'B' };
+  const tipoCmp = cbteNumeroOverride ?? cbte.numero;
   const fecha = getLocalDateString(new Date(sale.fecha || sale.createdAt));
   const caeNum = sale.cae ? String(sale.cae).replace('NC:', '').trim() : '00000000000000';
 
@@ -79,7 +80,7 @@ async function generateAfipQR(sale: any, emisor: EmisorConfig): Promise<string> 
     fecha,
     cuit: parseInt(cleanEmisorCuit, 10) || 0,
     ptoVta: emisor.punto_venta,
-    tipoCmp: cbte.numero,
+    tipoCmp,
     nroCmp: parseInt(String(sale.nro_comprobante || '1').replace(/\D/g, '') || '1', 10),
     importe: parseFloat(Number(sale.monto_facturado_ars || sale.total_real_ars).toFixed(2)),
     moneda: 'PES',
@@ -219,10 +220,27 @@ const generateProformaPDF = (sale: any) => {
   doc.text('TOTAL:', totalsX - 68, currentY + 8);
   doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, currentY + 8, { align: 'right' });
 
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'italic');
-  doc.setTextColor(130);
-  doc.text(`Cotización USD de referencia: $${cotizacion.toFixed(2)}`, 10, totalsStartY + 6);
+  const mostrarMontoUsd = sale.mostrar_monto_usd !== false;
+  if (mostrarMontoUsd) {
+    const montoUsdRemito = cotizacion > 0 ? total / cotizacion : 0;
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(60);
+    doc.text(
+      `Monto total en USD: $${montoUsdRemito.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      10,
+      totalsStartY + 2
+    );
+
+    doc.setFontSize(7);
+    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(130);
+    doc.text(
+      `Cotización USD de referencia: $${cotizacion.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      10,
+      totalsStartY + 7
+    );
+  }
 
   // Footer
   const footerY = pH - 22;
@@ -237,6 +255,597 @@ const generateProformaPDF = (sale: any) => {
   doc.save(`Remito_${nroRemito.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 };
 
+// ─── HELPERS DE FORMATO ESTILO OFICIAL ARCA (COMPROBANTES EN LÍNEA) ──────────
+const fmtArs = (val: number): string =>
+  Number(val || 0).toLocaleString('es-AR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+const formatCuitDashes = (raw: string): string => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 11) {
+    return `${digits.slice(0, 2)}-${digits.slice(2, 10)}-${digits.slice(10)}`;
+  }
+  return raw || 'S/D';
+};
+
+const formatCondicionIvaArca = (raw: string): string => {
+  const key = String(raw || '').trim().toUpperCase().replace(/\s+/g, '_');
+  if (key.includes('RESPONSABLE_INSCRIPTO')) return 'IVA Responsable Inscripto';
+  if (key.includes('MONOTRIBUTO')) return 'Responsable Monotributo';
+  if (key.includes('EXENTO')) return 'IVA Sujeto Exento';
+  if (key.includes('CONSUMIDOR_FINAL')) return 'Consumidor Final';
+  return CONDICION_IVA_LABELS[raw] || raw?.replace(/_/g, ' ') || 'Consumidor Final';
+};
+
+interface RenderArcaOptions {
+  sale: any;
+  emisor: EmisorConfig;
+  cbte: { numero: number; letra: string; descripcion: string };
+  cae: string;
+  vtoCae?: string | Date | null;
+  nroComprobanteRaw?: string | number | null;
+  fechaEmision?: string | Date | null;
+  comprobanteAsociadoLabel?: string | null;
+  fileName: string;
+}
+
+async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
+  const {
+    sale,
+    emisor,
+    cbte,
+    cae,
+    vtoCae,
+    nroComprobanteRaw,
+    fechaEmision,
+    comprobanteAsociadoLabel,
+    fileName,
+  } = opts;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pW = doc.internal.pageSize.width; // 210mm
+  const centerX = pW / 2; // 105mm
+
+  const isTypeA = cbte.letra === 'A';
+  const pvStr = String(emisor.punto_venta || 1).padStart(5, '0');
+  const cleanCompDigits = nroComprobanteRaw
+    ? String(nroComprobanteRaw).trim().replace(/^0+/, '') || '0'
+    : '';
+  const compNroStr = nroComprobanteRaw
+    ? /^\d+$/.test(String(nroComprobanteRaw).trim())
+      ? String(nroComprobanteRaw).trim().padStart(8, '0')
+      : String(nroComprobanteRaw).trim().includes('-')
+        ? String(nroComprobanteRaw).trim().split('-').pop()!.padStart(8, '0')
+        : String(cleanCompDigits).padStart(8, '0')
+    : '00000001';
+
+  const fechaEmisionStr = fechaEmision
+    ? formatCalendarDate(fechaEmision) || new Date(fechaEmision).toLocaleDateString('es-AR')
+    : new Date().toLocaleDateString('es-AR');
+
+  const emisorNombre =
+    emisor.razon_social && emisor.razon_social !== 'EMISOR SIN CONFIGURAR'
+      ? emisor.razon_social
+      : 'MASCOLO OSCAR CARMELO';
+  const emisorCuitDigits = String(emisor.cuit_emisor || '').replace(/\D/g, '') || '00000000000';
+  const emisorIibb = formatCuitDashes(emisorCuitDigits);
+  const emisorCondIva = formatCondicionIvaArca(emisor.condicion_iva_emisor || 'Responsable Inscripto');
+
+  const clientCuitDigits = String(sale.client?.cuit || '').replace(/\D/g, '');
+  const clientRazonSocial =
+    sale.client?.razon_social === 'CONSUMIDOR (CREADO AUT.)'
+      ? 'Consumidor Final'
+      : sale.client?.razon_social || 'Consumidor Final';
+  const clientCondIva = formatCondicionIvaArca(sale.client?.condicion_iva || 'CONSUMIDOR_FINAL');
+  const clientDomicilio = sale.client?.direccion || '—';
+  const condicionVenta = sale.fecha_vto_pago
+    ? `Cuenta Corriente (Vto: ${formatCalendarDate(sale.fecha_vto_pago)})`
+    : 'Contado';
+
+  // Función que dibuja el encabezado oficial ARCA en una página dada
+  const drawHeader = () => {
+    doc.setDrawColor(35, 35, 35);
+    doc.setLineWidth(0.35);
+
+    // 1. Franja superior: ORIGINAL
+    doc.rect(10, 10, pW - 20, 8);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(20, 20, 20);
+    doc.text('ORIGINAL', centerX, 15.4, { align: 'center' });
+
+    // 2. Caja principal dividida: Emisor (izq) | Letra/COD | Comprobante (der)
+    doc.rect(10, 18, pW - 20, 46);
+
+    // Recuadro central de la letra (A / B / C + COD. XX)
+    const boxW = 16;
+    const boxH = 14.5;
+    doc.setFillColor(255, 255, 255);
+    doc.rect(centerX - boxW / 2, 18, boxW, boxH, 'FD');
+    // Línea divisoria vertical debajo del recuadro de la letra
+    doc.line(centerX, 18 + boxH, centerX, 64);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(21);
+    doc.setTextColor(20, 20, 20);
+    doc.text(cbte.letra, centerX, 26.8, { align: 'center' });
+
+    doc.setFontSize(6.5);
+    doc.text(`COD. ${String(cbte.numero).padStart(2, '0')}`, centerX, 31, { align: 'center' });
+
+    // Mitad IZQUIERDA — Emisor
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(20, 20, 20);
+    const titleLines = doc.splitTextToSize(emisorNombre.toUpperCase(), 80);
+    doc.text(titleLines[0] || emisorNombre, 53, 27, { align: 'center' });
+
+    doc.setFontSize(7.8);
+    // Razón Social
+    doc.setFont('helvetica', 'bold');
+    doc.text('Razón Social:', 13, 38.5);
+    doc.setFont('helvetica', 'normal');
+    const rsLines = doc.splitTextToSize(emisorNombre, 62);
+    doc.text(rsLines[0] || '', 34, 38.5);
+
+    // Domicilio Comercial
+    doc.setFont('helvetica', 'bold');
+    doc.text('Domicilio Comercial:', 13, 45.5);
+    doc.setFont('helvetica', 'normal');
+    const domLines = doc.splitTextToSize(emisor.domicilio_fiscal || '—', 52);
+    doc.text(domLines.slice(0, 2), 43, 45.5);
+
+    // Condición frente al IVA
+    doc.setFont('helvetica', 'bold');
+    doc.text('Condición frente al IVA:', 13, 59.5);
+    doc.text(emisorCondIva, 47.5, 59.5);
+
+    // Mitad DERECHA — Datos del Comprobante
+    const rX = centerX + 9; // 114mm
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(20, 20, 20);
+    doc.text(cbte.descripcion, rX, 28);
+
+    doc.setFontSize(8.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Punto de Venta:', rX, 36);
+    doc.text(pvStr, rX + 25, 36);
+    doc.text('Comp. Nro:', rX + 41, 36);
+    doc.text(compNroStr, rX + 59, 36);
+
+    doc.text('Fecha de Emisión:', rX, 41.5);
+    doc.text(fechaEmisionStr, rX + 29, 41.5);
+
+    doc.setFontSize(7.8);
+    doc.text('CUIT:', rX, 50);
+    doc.setFont('helvetica', 'normal');
+    doc.text(emisorCuitDigits, rX + 10, 50);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Ingresos Brutos:', rX, 54.8);
+    doc.setFont('helvetica', 'normal');
+    doc.text(emisorIibb, rX + 25, 54.8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Fecha de Inicio de Actividades:', rX, 59.6);
+    doc.setFont('helvetica', 'normal');
+    doc.text(emisor.inicio_actividades || '—', rX + 45, 59.6);
+
+    // 3. Caja del Receptor
+    const recY = 65.5;
+    doc.rect(10, recY, pW - 20, 21);
+
+    doc.setFontSize(7.8);
+    // Fila 1
+    doc.setFont('helvetica', 'bold');
+    doc.text('CUIT:', 13, recY + 5.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(clientCuitDigits || '—', 23, recY + 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Apellido y Nombre / Razón Social:', 72, recY + 5.5);
+    doc.setFont('helvetica', 'normal');
+    const cliNameLines = doc.splitTextToSize(clientRazonSocial, 75);
+    doc.text(cliNameLines[0] || '', 122, recY + 5.5);
+
+    // Fila 2
+    doc.setFont('helvetica', 'bold');
+    doc.text('Condición frente al IVA:', 13, recY + 12);
+    doc.setFont('helvetica', 'normal');
+    doc.text(clientCondIva, 48, recY + 12);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Domicilio Comercial:', 90, recY + 12);
+    doc.setFont('helvetica', 'normal');
+    const cliDomLines = doc.splitTextToSize(clientDomicilio, 75);
+    doc.text(cliDomLines[0] || '', 121, recY + 12);
+
+    // Fila 3
+    doc.setFont('helvetica', 'bold');
+    doc.text('Condición de venta:', 13, recY + 18.2);
+    doc.setFont('helvetica', 'normal');
+    doc.text(condicionVenta, 43, recY + 18.2);
+
+    if (comprobanteAsociadoLabel) {
+      doc.setFont('helvetica', 'bold');
+      doc.text('Comp. Asociado:', 90, recY + 18.2);
+      doc.setFont('helvetica', 'normal');
+      doc.text(comprobanteAsociadoLabel, 116, recY + 18.2);
+    }
+  };
+
+  drawHeader();
+
+  // ── 4. TABLA DE ARTÍCULOS ESTILO ARCA ────────────────────────────────────
+  const ivaBuckets: Record<string, number> = {
+    '27': 0,
+    '21': 0,
+    '10.5': 0,
+    '5': 0,
+    '2.5': 0,
+    '0': 0,
+  };
+
+  let computedSubtotalNeto = 0;
+
+  const tableRows = (sale.items || []).map((item: any) => {
+    const cantKg = Number(item.cantidad || 0);
+    const precioUnitNetoArs = Number(item.precio_unitario_ars || 0);
+    const subtotalNeto = precioUnitNetoArs * cantKg;
+    const ivaRate = Number(item.iva_tasa ?? 21);
+    const ivaImporte =
+      Number(item.iva_importe_ars) > 0
+        ? Number(item.iva_importe_ars)
+        : subtotalNeto * (ivaRate / 100);
+    const subtotalConIva = subtotalNeto + ivaImporte;
+
+    computedSubtotalNeto += subtotalNeto;
+
+    const rateKey =
+      Math.abs(ivaRate - 27) < 0.01
+        ? '27'
+        : Math.abs(ivaRate - 21) < 0.01
+          ? '21'
+          : Math.abs(ivaRate - 10.5) < 0.01
+            ? '10.5'
+            : Math.abs(ivaRate - 5) < 0.01
+              ? '5'
+              : Math.abs(ivaRate - 2.5) < 0.01
+                ? '2.5'
+                : '0';
+    ivaBuckets[rateKey] += ivaImporte;
+
+    const ivaLabel = `${ivaRate % 1 === 0 ? ivaRate.toFixed(0) : ivaRate.toFixed(1)}%`;
+
+    if (isTypeA) {
+      return [
+        '',
+        item.descripcion || 'Ítem',
+        fmtArs(cantKg),
+        'kg',
+        fmtArs(precioUnitNetoArs),
+        '0,00',
+        fmtArs(subtotalNeto),
+        ivaLabel,
+        fmtArs(subtotalConIva),
+      ];
+    }
+
+    // Factura B / NC B: precios finales con IVA incluido (RG 1415)
+    const precioUnitFinalB = cantKg > 0 ? subtotalConIva / cantKg : precioUnitNetoArs * (1 + ivaRate / 100);
+    return [
+      '',
+      item.descripcion || 'Ítem',
+      fmtArs(cantKg),
+      'kg',
+      fmtArs(precioUnitFinalB),
+      '0,00',
+      '0,00',
+      fmtArs(subtotalConIva),
+    ];
+  });
+
+  if (isTypeA) {
+    autoTable(doc, {
+      theme: 'plain',
+      startY: 89,
+      head: [
+        [
+          'Código',
+          'Producto / Servicio',
+          'Cantidad',
+          'U. medida',
+          'Precio Unit.',
+          '% Bonif',
+          'Subtotal',
+          'Alicuota\nIVA',
+          'Subtotal c/IVA',
+        ],
+      ],
+      body: tableRows,
+      headStyles: {
+        fillColor: [204, 204, 204],
+        textColor: [20, 20, 20],
+        fontStyle: 'bold',
+        fontSize: 6.8,
+        halign: 'center',
+        valign: 'middle',
+        lineColor: [35, 35, 35],
+        lineWidth: 0.25,
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 13 },
+        1: { halign: 'left', cellWidth: 55 },
+        2: { halign: 'right', cellWidth: 18 },
+        3: { halign: 'center', cellWidth: 15 },
+        4: { halign: 'right', cellWidth: 21 },
+        5: { halign: 'right', cellWidth: 13 },
+        6: { halign: 'right', cellWidth: 21 },
+        7: { halign: 'center', cellWidth: 13 },
+        8: { halign: 'right', cellWidth: 21 },
+      },
+      margin: { left: 10, right: 10, bottom: 45 },
+      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2, textColor: [25, 25, 25] },
+      didDrawPage: (data) => {
+        if (data.pageNumber > 1) {
+          drawHeader();
+        }
+      },
+    });
+  } else {
+    autoTable(doc, {
+      theme: 'plain',
+      startY: 89,
+      head: [
+        [
+          'Código',
+          'Producto / Servicio',
+          'Cantidad',
+          'U. medida',
+          'Precio Unit.',
+          '% Bonif',
+          'Imp. Bonif.',
+          'Subtotal',
+        ],
+      ],
+      body: tableRows,
+      headStyles: {
+        fillColor: [204, 204, 204],
+        textColor: [20, 20, 20],
+        fontStyle: 'bold',
+        fontSize: 7,
+        halign: 'center',
+        valign: 'middle',
+        lineColor: [35, 35, 35],
+        lineWidth: 0.25,
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 14 },
+        1: { halign: 'left', cellWidth: 68 },
+        2: { halign: 'right', cellWidth: 19 },
+        3: { halign: 'center', cellWidth: 16 },
+        4: { halign: 'right', cellWidth: 23 },
+        5: { halign: 'right', cellWidth: 13 },
+        6: { halign: 'right', cellWidth: 14 },
+        7: { halign: 'right', cellWidth: 23 },
+      },
+      margin: { left: 10, right: 10, bottom: 45 },
+      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2, textColor: [25, 25, 25] },
+      didDrawPage: (data) => {
+        if (data.pageNumber > 1) {
+          drawHeader();
+        }
+      },
+    });
+  }
+
+  // ── 5. CAJA INFERIOR DE DESGLOSE DE IVA Y TOTALES ────────────────────────
+  const subtotal = Number(sale.subtotal_ars || computedSubtotalNeto || 0);
+  const ivaTotal = Number(sale.iva_ars || 0);
+  const percepciones =
+    Number(sale.percepciones_iibb_ars || 0) + Number(sale.percepciones_iva_ars || 0);
+  const total = Number(sale.monto_facturado_ars || sale.total_real_ars || 0);
+  const cotizacion = Number(sale.cotizacion_dolar_usada || 1);
+
+  // Ajustar diferencia de centavos de redondeo en la alícuota activa principal si corresponde
+  const sumBuckets = Object.values(ivaBuckets).reduce((a, b) => a + b, 0);
+  if (Math.abs(ivaTotal - sumBuckets) >= 0.01 && ivaTotal > 0) {
+    const activeKey =
+      (['21', '10.5', '27', '5', '2.5'] as const).find((k) => ivaBuckets[k] > 0) || '21';
+    ivaBuckets[activeKey] = Math.max(0, ivaBuckets[activeKey] + (ivaTotal - sumBuckets));
+  }
+
+  const footerY = 256;
+  const boxH = isTypeA ? 58 : 36;
+  const targetBoxY = footerY - 3 - boxH;
+  const finalY = (doc as any).lastAutoTable?.finalY || 120;
+
+  if (finalY + 5 > targetBoxY) {
+    doc.addPage();
+    drawHeader();
+  }
+
+  const boxY = targetBoxY;
+  doc.setDrawColor(35, 35, 35);
+  doc.setLineWidth(0.35);
+  doc.rect(10, boxY, pW - 20, boxH);
+
+  if (isTypeA) {
+    // Línea superior central "Importe Otros Tributos: $" igual a la factura modelo
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(25, 25, 25);
+    doc.text('Importe Otros Tributos: $', 92, boxY + 8, { align: 'right' });
+    doc.text(fmtArs(percepciones), 114, boxY + 8, { align: 'right' });
+
+    // Columna derecha con el desglose completo de alícuotas de IVA
+    const labelX = 162;
+    const valX = 197;
+    let rowY = boxY + 15;
+    const stepY = 4.6;
+
+    const breakdownRows: { label: string; value: string; isTotal?: boolean }[] = [
+      { label: 'Importe Neto Gravado: $', value: fmtArs(subtotal) },
+      { label: 'IVA 27%: $', value: fmtArs(ivaBuckets['27']) },
+      { label: 'IVA 21%: $', value: fmtArs(ivaBuckets['21']) },
+      { label: 'IVA 10.5%: $', value: fmtArs(ivaBuckets['10.5']) },
+      { label: 'IVA 5%: $', value: fmtArs(ivaBuckets['5']) },
+      { label: 'IVA 2.5%: $', value: fmtArs(ivaBuckets['2.5']) },
+      { label: 'IVA 0%: $', value: fmtArs(ivaBuckets['0']) },
+      { label: 'Importe Otros Tributos: $', value: fmtArs(percepciones) },
+      { label: 'Importe Total: $', value: fmtArs(total), isTotal: true },
+    ];
+
+    breakdownRows.forEach((r) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(r.isTotal ? 9.5 : 8);
+      doc.setTextColor(20, 20, 20);
+      doc.text(r.label, labelX, rowY, { align: 'right' });
+      doc.text(r.value, valX, rowY, { align: 'right' });
+      rowY += r.isTotal ? 0 : stepY;
+    });
+  } else {
+    // Comprobante B: Transparencia Fiscal (Ley 27.743) a la izquierda + Subtotal / Otros Tributos / Total a la derecha
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.2);
+    doc.setTextColor(60, 60, 60);
+    doc.text('Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)', 14, boxY + 8);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`IVA Contenido: $ ${fmtArs(ivaTotal)}`, 14, boxY + 13);
+
+    const labelX = 162;
+    const valX = 197;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(20, 20, 20);
+    doc.text('Subtotal: $', labelX, boxY + 14, { align: 'right' });
+    doc.text(fmtArs(subtotal + ivaTotal), valX, boxY + 14, { align: 'right' });
+
+    doc.text('Importe Otros Tributos: $', labelX, boxY + 20, { align: 'right' });
+    doc.text(fmtArs(percepciones), valX, boxY + 20, { align: 'right' });
+
+    doc.setFontSize(9.8);
+    doc.text('Importe Total: $', labelX, boxY + 28, { align: 'right' });
+    doc.text(fmtArs(total), valX, boxY + 28, { align: 'right' });
+  }
+
+  // Leyendas informativas en el margen inferior izquierdo de la caja (USD opcional, cotización y Monotributo)
+  const mostrarMontoUsd = sale.mostrar_monto_usd !== false;
+  const montoUsdFactura = cotizacion > 0 ? total / cotizacion : 0;
+
+  let leftInfoY = boxY + boxH - 5;
+  doc.setFontSize(7);
+  doc.setFont('helvetica', 'italic');
+  doc.setTextColor(110, 110, 110);
+  doc.text(`Cotización USD de referencia: $${fmtArs(cotizacion)}`, 14, leftInfoY);
+  leftInfoY -= 4.2;
+
+  if (mostrarMontoUsd) {
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(50, 50, 50);
+    doc.text(`Monto en USD de factura: $${fmtArs(montoUsdFactura)}`, 14, leftInfoY);
+    leftInfoY -= 4.8;
+  }
+
+  if (isTypeA && sale.client?.condicion_iva === 'MONOTRIBUTO') {
+    doc.setFontSize(6.3);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(90, 90, 90);
+    doc.text(
+      'Pequeños Contribuyentes de la Ley Nº 27.618',
+      14,
+      leftInfoY
+    );
+    doc.text(
+      'computado a efectos del Régimen de Sostenimiento e Inclusión Fiscal para',
+      14,
+      leftInfoY - 3
+    );
+    doc.text(
+      'El crédito fiscal discriminado en el presente comprobante, sólo podrá ser',
+      14,
+      leftInfoY - 6
+    );
+  }
+
+  // ── 6. PIE OFICIAL ARCA (QR + ARCA + Pág. X/Y + CAE + Vto. CAE) ──────────
+  let qrDataUrl: string | null = null;
+  try {
+    qrDataUrl = await generateAfipQR(
+      { ...sale, cae, nro_comprobante: compNroStr, fecha: fechaEmision || sale.fecha },
+      emisor,
+      cbte.numero
+    );
+  } catch (e) {
+    console.warn('No se pudo generar el QR AFIP:', e);
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  const vtoCaeStr = vtoCae ? formatCalendarDate(vtoCae) : '—';
+
+  for (let pageIdx = 1; pageIdx <= totalPages; pageIdx++) {
+    doc.setPage(pageIdx);
+
+    if (qrDataUrl) {
+      doc.addImage(qrDataUrl, 'PNG', 10, footerY, 28, 28);
+    }
+
+    // Marca oficial ARCA a la derecha del QR
+    const arcaX = 41;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15.5);
+    doc.setTextColor(35, 35, 35);
+    doc.text('ARCA', arcaX, footerY + 7.5);
+
+    doc.setFontSize(4.6);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(95, 95, 95);
+    doc.text('AGENCIA DE RECAUDACIÓN', arcaX, footerY + 10.3);
+    doc.text('Y CONTROL ADUANERO', arcaX, footerY + 12.4);
+
+    doc.setFont('helvetica', 'bolditalic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(25, 25, 25);
+    doc.text('Comprobante Autorizado', arcaX, footerY + 18.5);
+
+    doc.setFont('helvetica', 'bolditalic');
+    doc.setFontSize(6.2);
+    doc.setTextColor(40, 40, 40);
+    doc.text(
+      'Esta Agencia no se responsabiliza por los datos ingresados en el detalle de la operación',
+      arcaX,
+      footerY + 24.5
+    );
+
+    // Numeración central de páginas
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(25, 25, 25);
+    doc.text(`Pág. ${pageIdx}/${totalPages}`, centerX, footerY + 4.5, { align: 'center' });
+
+    // CAE y Fecha de Vencimiento a la derecha
+    doc.setFontSize(8.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(20, 20, 20);
+    doc.text(cae || '—', pW - 10, footerY + 6, { align: 'right' });
+    const caeValWidth = doc.getTextWidth(cae || '—');
+    doc.setFont('helvetica', 'bold');
+    doc.text('CAE N°: ', pW - 10 - caeValWidth, footerY + 6, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.text(vtoCaeStr, pW - 10, footerY + 11.5, { align: 'right' });
+    const vtoValWidth = doc.getTextWidth(vtoCaeStr);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Fecha de Vto. de CAE: ', pW - 10 - vtoValWidth, footerY + 11.5, { align: 'right' });
+  }
+
+  doc.save(fileName);
+}
+
 // ─── PDF DE FACTURA ELECTRÓNICA OFICIAL ──────────────────────────────────────
 export const generateSalePDF = async (sale: any) => {
   try {
@@ -245,325 +854,48 @@ export const generateSalePDF = async (sale: any) => {
       return;
     }
 
-    // Obtener datos del emisor desde la configuración del sistema
-    const EMISOR = await getEmisor();
-
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pW = doc.internal.pageSize.width;   // 210mm
-    const pH = doc.internal.pageSize.height;  // 297mm
-
-    const cbte = CBTE_TIPO_MAP[sale.tipo_comprobante] || { numero: 6, letra: 'B', descripcion: 'COMPROBANTE' };
-    const isFiscal = !!sale.cae && !sale.cae.startsWith('NC:') || (sale.cae && sale.tipo_comprobante?.includes('Nota'));
-    const esCreditNote = sale.cae?.startsWith('NC:');
-    const caeReal = esCreditNote ? sale.cae.replace('NC:', '') : (sale.cae || '');
+    const isFiscal =
+      (Boolean(sale.cae) && !String(sale.cae).startsWith('NC:')) ||
+      (Boolean(sale.cae) && sale.tipo_comprobante?.includes('Nota'));
 
     if (!isFiscal) {
       return generateProformaPDF(sale);
     }
 
-    // ── ENCABEZADO: Tres columnas ────────────────────────────────────────────
-    doc.setDrawColor(180);
-    doc.setLineWidth(0.3);
-    doc.rect(10, 10, pW - 20, 55);
-
-    // Columna IZQUIERDA — Datos del emisor
-    doc.setFillColor(255, 255, 255);
-    doc.rect(10, 10, (pW - 20) * 0.42, 55, 'F');
-
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    doc.text("Oscar C. Máscolo", 15, 20);
-    
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'italic');
-    doc.setTextColor(80, 80, 80);
-    doc.text("Insumos Químicos", 15, 25);
-
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(80, 80, 80);
-    
-    let leftY = 30;
-    const maxW = 70;
-    const fields = [
-      `Razón Social: ${EMISOR.razon_social}`,
-      `Domicilio Comercial: ${EMISOR.domicilio_fiscal}`,
-      `Condición frente al IVA: ${EMISOR.condicion_iva_emisor}`,
-      `Inicio de Actividades: ${EMISOR.inicio_actividades}`
-    ];
-
-    fields.forEach(f => {
-      const lines = doc.splitTextToSize(f, maxW);
-      doc.text(lines, 15, leftY);
-      leftY += (lines.length * 4.2);
-    });
-
-    // CUIT en grande
-    doc.setFontSize(8.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    // Agregamos un poco de margen extra para el CUIT al final
-    doc.text(`CUIT: ${EMISOR.cuit_emisor}`, 15, leftY + 3);
-
-    // Columna CENTRAL — Tipo de comprobante (recuadro con letra)
-    const centerX = pW / 2;
-    doc.setDrawColor(180);
-    doc.setLineWidth(0.3);
-    doc.line(centerX - 18, 10, centerX - 18, 65);
-    doc.line(centerX + 18, 10, centerX + 18, 65);
-
-    // Letra del comprobante
-    doc.setFontSize(28);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(20, 20, 20);
-    doc.text(cbte.letra, centerX, 36, { align: 'center' });
-
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(80, 80, 80);
-    doc.text('COD.', centerX, 43, { align: 'center' });
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'bold');
-    doc.text(String(cbte.numero).padStart(2, '0'), centerX, 49, { align: 'center' });
-
-    // Columna DERECHA — Datos del comprobante
-    const rightX = centerX + 22;
-    doc.setFontSize(11);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    doc.text(cbte.descripcion, rightX, 20);
+    const EMISOR = await getEmisor();
+    const cbte = CBTE_TIPO_MAP[sale.tipo_comprobante] || {
+      numero: 6,
+      letra: 'B',
+      descripcion: 'FACTURA',
+    };
+    const esCreditNote = String(sale.cae || '').startsWith('NC:');
+    const caeReal = esCreditNote ? String(sale.cae).replace('NC:', '') : String(sale.cae || '');
 
     const formattedNro = sale.nro_comprobante
-      ? (/^\d+$/.test(String(sale.nro_comprobante).trim())
-          ? String(sale.nro_comprobante).trim().padStart(8, '0')
-          : String(sale.nro_comprobante).trim())
-      : 'PENDIENTE';
+      ? /^\d+$/.test(String(sale.nro_comprobante).trim())
+        ? String(sale.nro_comprobante).trim().padStart(8, '0')
+        : String(sale.nro_comprobante).trim()
+      : String(sale.id).padStart(8, '0');
 
-    const nroDisplay = sale.nro_comprobante
-      ? `${String(EMISOR.punto_venta).padStart(4, '0')}-${formattedNro}`
-      : 'PENDIENTE';
+    const nroDisplay = `${String(EMISOR.punto_venta).padStart(5, '0')}_${formattedNro.replace(/-/g, '_')}`;
 
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
-    doc.text(`N°: ${nroDisplay}`, rightX, 29);
-    doc.text(`Fecha: ${new Date(sale.fecha || sale.createdAt).toLocaleDateString('es-AR')}`, rightX, 36);
-    doc.text(`Punto de Venta: ${String(EMISOR.punto_venta).padStart(4, '0')}`, rightX, 43);
-
-    if (isFiscal || esCreditNote) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(0, 102, 0);
-      doc.text(`CAE N°: ${caeReal}`, rightX, 51);
-      if (sale.vto_cae) {
-        doc.text(`Vto. CAE: ${formatCalendarDate(sale.vto_cae)}`, rightX, 57);
-      }
-    } else {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(180, 0, 0);
-      doc.text('⚠ SIN CAE — NO VÁLIDA FISCALMENTE', rightX, 51);
-    }
-
-    // ── DATOS DEL RECEPTOR ─────────────────────────────────────────────────
-    const rY = 72;
-    doc.setDrawColor(200);
-    doc.setLineWidth(0.2);
-    doc.rect(10, rY, pW - 20, 22);
-
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    doc.text('DATOS DEL RECEPTOR', 13, rY + 6);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(60, 60, 60);
-    doc.text(`Razón Social: ${sale.client.razon_social || 'S/D'}`, 13, rY + 12);
-    doc.text(`CUIT: ${sale.client.cuit || 'S/D'}`, 13, rY + 17);
-    doc.text(`Domicilio: ${sale.client.direccion || 'No especificado'}`, 75, rY + 12);
-    // FIX: Mostrar condición IVA con texto legible (Responsable Inscripto, no RESPONSABLE_INSCRIPTO)
-    const condIvaLabel = CONDICION_IVA_LABELS[sale.client.condicion_iva] || (sale.client.condicion_iva?.replace(/_/g, ' ') || 'S/D');
-    doc.text(`Cond. IVA: ${condIvaLabel}`, 75, rY + 17);
-
-    // ── TABLA DE ÍTEMS ─────────────────────────────────────────────────────
-    const tableRows = sale.items.map((item: any) => {
-      const cantKg = Number(item.cantidad);
-      const precioUnitArs = Number(item.precio_unitario_ars || 0);
-      const subtotalNeto = precioUnitArs * cantKg;
-      const ivaRate = Number(item.iva_tasa ?? 21);
-      const ivaImporte = subtotalNeto * (ivaRate / 100);
-      return [
-        item.descripcion || 'Ítem',
-        `${cantKg.toFixed(2)} KG`,
-        `${ivaRate % 1 === 0 ? ivaRate.toFixed(0) : ivaRate.toFixed(1)}%`,
-        `$${precioUnitArs.toFixed(2)}`,
-        `$${subtotalNeto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
-        `$${ivaImporte.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
-      ];
+    await renderArcaOfficialPDF({
+      sale,
+      emisor: EMISOR,
+      cbte,
+      cae: caeReal,
+      vtoCae: sale.vto_cae,
+      nroComprobanteRaw: sale.nro_comprobante,
+      fechaEmision: sale.fecha || sale.createdAt,
+      fileName: `Factura_${cbte.letra}_${nroDisplay}.pdf`,
     });
-
-    autoTable(doc, {
-      startY: rY + 27,
-      head: [['DESCRIPCIÓN', 'CANT (KG)', 'IVA', 'P.UNIT', 'NETO', 'IVA $']],
-      body: tableRows,
-      headStyles: {
-        fillColor: [25, 25, 25],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        fontSize: 7,
-        halign: 'center',
-      },
-      columnStyles: {
-        0: { halign: 'left', cellWidth: 70 },
-        1: { halign: 'center', cellWidth: 20 },
-        2: { halign: 'center', cellWidth: 14 },
-        3: { halign: 'right', cellWidth: 28 },
-        4: { halign: 'right', cellWidth: 30 },
-        5: { halign: 'right', cellWidth: 28 },
-      },
-      alternateRowStyles: { fillColor: [248, 248, 248] },
-      margin: { left: 10, right: 10 },
-      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2.5 },
-      bodyStyles: { textColor: [40, 40, 40] },
-    });
-
-    const finalY = (doc as any).lastAutoTable?.finalY || 140;
-    const footerY = pH - 42;
-
-    // ── TOTALES ───────────────────────────────────────────────────────────
-    const subtotal = Number(sale.subtotal_ars || 0);
-    const iva = Number(sale.iva_ars || 0);
-    const percepciones = Number(sale.percepciones_iibb_ars || 0) + Number(sale.percepciones_iva_ars || 0);
-    const total = Number(sale.monto_facturado_ars || sale.total_real_ars || 0);
-    const cotizacion = Number(sale.cotizacion_dolar_usada || 1);
-
-    const totalsX = pW - 10;
-    let totalsStartY = finalY + 6;
-    if (totalsStartY + 46 > footerY) {
-      doc.addPage();
-      totalsStartY = 20;
-    }
-
-    doc.setDrawColor(200);
-    doc.setLineWidth(0.2);
-    doc.rect(pW - 80, totalsStartY - 4, 70, 42);
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
-    doc.text('SUBTOTAL NETO:', totalsX - 68, totalsStartY + 2);
-    doc.text(`$${subtotal.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 2, { align: 'right' });
-
-    doc.text('IVA:', totalsX - 68, totalsStartY + 9);
-    doc.text(`$${iva.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 9, { align: 'right' });
-    
-    if (percepciones > 0) {
-      doc.text('TRIBUTOS/PERC:', totalsX - 68, totalsStartY + 16);
-      doc.text(`$${percepciones.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 16, { align: 'right' });
-    }
-
-    doc.setDrawColor(180);
-    doc.line(pW - 80, totalsStartY + 20, pW - 10, totalsStartY + 20);
-
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(20, 20, 20);
-    doc.text('TOTAL:', totalsX - 68, totalsStartY + 28);
-    doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 28, { align: 'right' });
-
-    // Leyenda de Vencimiento de Pago
-    if (sale.fecha_vto_pago) {
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(30);
-      const vtoStr = formatCalendarDate(sale.fecha_vto_pago);
-      doc.text(`Condición de Venta: Vence el ${vtoStr}`, 10, totalsStartY + 2);
-    }
-
-    // Leyenda Monotributista y Cotización
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'italic');
-    doc.setTextColor(130);
-    doc.text(`Cotización USD de referencia: $${cotizacion.toFixed(2)}`, 10, totalsStartY + 6);
-    
-    if (sale.tipo_comprobante === 'Factura A' && sale.client?.condicion_iva === 'MONOTRIBUTO') {
-      doc.setFontSize(6.5);
-      doc.setTextColor(100);
-      doc.text('El crédito fiscal discriminado en el presente comprobante, sólo podrá ser', 10, totalsStartY + 12);
-      doc.text('computado a efectos del Régimen de Sostenimiento e Inclusión Fiscal para', 10, totalsStartY + 15);
-      doc.text('Pequeños Contribuyentes de la Ley Nº 27.618', 10, totalsStartY + 18);
-    }
-
-    // ── SECCIÓN FISCAL INFERIOR: QR + CAE ─────────────────────────────────
-    doc.setDrawColor(180);
-    doc.setLineWidth(0.3);
-    doc.line(10, footerY, pW - 10, footerY);
-
-    if (isFiscal || esCreditNote) {
-      // QR Code
-      try {
-        const qrDataUrl = await generateAfipQR(sale, EMISOR);
-        doc.addImage(qrDataUrl, 'PNG', 12, footerY + 4, 30, 30);
-      } catch (e) {
-        console.warn('No se pudo generar el QR:', e);
-      }
-
-      // Datos fiscales junto al QR
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(30, 30, 30);
-      doc.text('COMPROBANTE AUTORIZADO POR AFIP / ARCA', 46, footerY + 10);
-
-      doc.setFontSize(7.5);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(50, 50, 50);
-      doc.text(`CAE N°: ${caeReal}`, 46, footerY + 17);
-
-      const vtoStr = formatCalendarDate(sale.vto_cae);
-      doc.text(`Fecha de Vto. del CAE: ${vtoStr}`, 46, footerY + 23);
-      doc.text(`Tipo de Comprobante: ${cbte.descripcion} ${cbte.letra}`, 46, footerY + 29);
-
-      doc.setFontSize(6.5);
-      doc.setFont('helvetica', 'italic');
-      doc.setTextColor(120);
-      doc.text('Consulte la validez en www.afip.gob.ar/fe/qr', 46, footerY + 35);
-    } else {
-      // Comprobante sin CAE — advertencia
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(160, 0, 0);
-      doc.text('⚠ COMPROBANTE INTERNO — NO VÁLIDO FISCALMENTE ANTE ARCA/AFIP', pW / 2, footerY + 14, { align: 'center' });
-      doc.setFontSize(7.5);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100);
-      doc.text('Para emitir factura válida, procese el comprobante en el sistema antes de entregar este documento.', pW / 2, footerY + 20, { align: 'center' });
-    }
-
-    // ── BORDE GENERAL ─────────────────────────────────────────────────────
-    doc.setDrawColor(160);
-    doc.setLineWidth(0.5);
-    doc.rect(5, 5, pW - 10, pH - 10);
-
-    // Guardar
-    const fileName = isFiscal || esCreditNote
-      ? `Factura_${cbte.letra}_${nroDisplay?.replace(/-/g, '_') || sale.id}.pdf`
-      : `Comprobante_Interno_${String(sale.id).padStart(6, '0')}.pdf`;
-
-    doc.save(fileName);
   } catch (error) {
     console.error('Error generando PDF fiscal:', error);
     toast.error('Error al generar el PDF. Revise la consola.');
   }
 };
 
-// ─── PDF DE NOTA DE CRÉDITO ───────────────────────────────────────────────────
-/**
- * Genera el PDF de la Nota de Crédito para una venta anulada.
- * Usa cae_nota_credito y nro_comprobante_nc guardados en la venta.
- */
+// ─── PDF DE NOTA DE CRÉDITO OFICIAL ARCA ──────────────────────────────────────
 export const generateCreditNotePDF = async (sale: any) => {
   try {
     if (!sale || !sale.client || !sale.cae_nota_credito) {
@@ -572,253 +904,36 @@ export const generateCreditNotePDF = async (sale: any) => {
     }
 
     const EMISOR = await getEmisor();
-
-    // Construir un objeto sale-like que represente la NC con su propia fecha real de emisión
-    const creditNoteTipo = sale.tipo_comprobante === 'Factura A' ? 'Nota de Crédito A' : 'Nota de Crédito B';
-    const saleNC = {
-      ...sale,
-      tipo_comprobante: creditNoteTipo,
-      cae: sale.cae_nota_credito,
-      nro_comprobante: sale.nro_comprobante_nc,
-      fecha: sale.fecha_nota_credito || sale.fecha,
+    const creditNoteTipo =
+      sale.tipo_comprobante === 'Factura A' ? 'Nota de Crédito A' : 'Nota de Crédito B';
+    const cbte = CBTE_TIPO_MAP[creditNoteTipo] || {
+      numero: 3,
+      letra: 'A',
+      descripcion: 'NOTA DE CRÉDITO',
     };
 
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pW = doc.internal.pageSize.width;
-    const pH = doc.internal.pageSize.height;
-
-    const cbte = CBTE_TIPO_MAP[creditNoteTipo] || { numero: 3, letra: 'A', descripcion: 'NOTA DE CRÉDITO' };
-
-    // ── ENCABEZADO ──────────────────────────────────────────────────────────
-    doc.setDrawColor(180);
-    doc.setLineWidth(0.3);
-    doc.rect(10, 10, pW - 20, 55);
-
-    // Columna IZQUIERDA — Datos del emisor
-    doc.setFillColor(255, 255, 255);
-    doc.rect(10, 10, (pW - 20) * 0.42, 55, 'F');
-
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    doc.text("Oscar C. Máscolo", 15, 20);
-    
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'italic');
-    doc.setTextColor(80, 80, 80);
-    doc.text("Insumos Químicos", 15, 25);
-
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(80, 80, 80);
-    
-    let leftY = 30;
-    const maxW = 70;
-    const fields = [
-      `Razón Social: ${EMISOR.razon_social}`,
-      `Domicilio Comercial: ${EMISOR.domicilio_fiscal}`,
-      `Condición frente al IVA: ${EMISOR.condicion_iva_emisor}`,
-      `Inicio de Actividades: ${EMISOR.inicio_actividades}`
-    ];
-
-    fields.forEach(f => {
-      const lines = doc.splitTextToSize(f, maxW);
-      doc.text(lines, 15, leftY);
-      leftY += (lines.length * 4.2);
-    });
-
-    doc.setFontSize(8.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    doc.text(`CUIT: ${EMISOR.cuit_emisor}`, 15, leftY + 3);
-
-    // Columna CENTRAL — Tipo (NC)
-    const centerX = pW / 2;
-    doc.setDrawColor(180);
-    doc.setLineWidth(0.3);
-    doc.line(centerX - 18, 10, centerX - 18, 65);
-    doc.line(centerX + 18, 10, centerX + 18, 65);
-
-    doc.setFontSize(28);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(180, 0, 0);
-    doc.text(cbte.letra, centerX, 36, { align: 'center' });
-
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(80, 80, 80);
-    doc.text('COD.', centerX, 43, { align: 'center' });
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'bold');
-    doc.text(String(cbte.numero).padStart(2, '0'), centerX, 49, { align: 'center' });
-
-    // Columna DERECHA — Datos del comprobante
-    const rightX = centerX + 22;
-    doc.setFontSize(11);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(180, 0, 0);
-    doc.text(cbte.descripcion, rightX, 20);
-
-    const formattedNC = sale.nro_comprobante_nc
-      ? (/^\d+$/.test(String(sale.nro_comprobante_nc).trim())
-          ? String(sale.nro_comprobante_nc).trim().padStart(8, '0')
-          : String(sale.nro_comprobante_nc).trim())
-      : 'PENDIENTE';
-
-    const nroNC = sale.nro_comprobante_nc
-      ? `${String(EMISOR.punto_venta).padStart(4, '0')}-${formattedNC}`
-      : 'PENDIENTE';
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
-    doc.text(`N°: ${nroNC}`, rightX, 29);
-    doc.text(`Fecha: ${new Date(sale.fecha_nota_credito || new Date()).toLocaleDateString('es-AR')}`, rightX, 36);
-    doc.text(`Punto de Venta: ${String(EMISOR.punto_venta).padStart(4, '0')}`, rightX, 43);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(0, 102, 0);
-    doc.text(`CAE N°: ${sale.cae_nota_credito}`, rightX, 51);
-
     const formattedOriginal = sale.nro_comprobante
-      ? (/^\d+$/.test(String(sale.nro_comprobante).trim())
-          ? String(sale.nro_comprobante).trim().padStart(8, '0')
-          : String(sale.nro_comprobante).trim())
-      : 'N/A';
-    doc.text(`Comprobante Original: ${String(EMISOR.punto_venta).padStart(4,'0')}-${formattedOriginal}`, rightX, 57);
+      ? /^\d+$/.test(String(sale.nro_comprobante).trim())
+        ? String(sale.nro_comprobante).trim().padStart(8, '0')
+        : String(sale.nro_comprobante).trim()
+      : String(sale.id).padStart(8, '0');
 
-    // ── DATOS DEL RECEPTOR ───────────────────────────────────────────────
-    const rY = 72;
-    doc.setDrawColor(200);
-    doc.setLineWidth(0.2);
-    doc.rect(10, rY, pW - 20, 22);
+    const pvStr = String(EMISOR.punto_venta).padStart(5, '0');
+    const nroNCFile = sale.nro_comprobante_nc
+      ? String(sale.nro_comprobante_nc).trim().padStart(8, '0')
+      : String(sale.id).padStart(8, '0');
 
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 30, 30);
-    doc.text('DATOS DEL RECEPTOR', 13, rY + 6);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(60, 60, 60);
-    doc.text(`Razón Social: ${sale.client.razon_social || 'S/D'}`, 13, rY + 12);
-    doc.text(`CUIT: ${sale.client.cuit || 'S/D'}`, 13, rY + 17);
-    doc.text(`Domicilio: ${sale.client.direccion || 'No especificado'}`, 75, rY + 12);
-    const condIvaLabelNC = CONDICION_IVA_LABELS[sale.client.condicion_iva] || (sale.client.condicion_iva?.replace(/_/g, ' ') || 'S/D');
-    doc.text(`Cond. IVA: ${condIvaLabelNC}`, 75, rY + 17);
-
-    // ── TABLA DE ÍTEMS ─────────────────────────────────────────────────
-    const tableRows = sale.items.map((item: any) => {
-      const cantKg = Number(item.cantidad);
-      const precioUnitArs = Number(item.precio_unitario_ars || 0);
-      const subtotalNeto = precioUnitArs * cantKg;
-      const ivaRate = Number(item.iva_tasa ?? 21);
-      const ivaImporte = subtotalNeto * (ivaRate / 100);
-      return [
-        item.descripcion || 'Ítem',
-        `${cantKg.toFixed(2)} KG`,
-        `${ivaRate % 1 === 0 ? ivaRate.toFixed(0) : ivaRate.toFixed(1)}%`,
-        `$${precioUnitArs.toFixed(2)}`,
-        `$${subtotalNeto.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
-        `$${ivaImporte.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
-      ];
+    await renderArcaOfficialPDF({
+      sale,
+      emisor: EMISOR,
+      cbte,
+      cae: String(sale.cae_nota_credito),
+      vtoCae: sale.vto_cae_nota_credito || sale.vto_cae,
+      nroComprobanteRaw: sale.nro_comprobante_nc,
+      fechaEmision: sale.fecha_nota_credito || sale.fecha,
+      comprobanteAsociadoLabel: `Factura ${cbte.letra} ${pvStr}-${formattedOriginal}`,
+      fileName: `NotaCredito_${cbte.letra}_${pvStr}_${nroNCFile}.pdf`,
     });
-
-    autoTable(doc, {
-      startY: rY + 27,
-      head: [['DESCRIPCIÓN', 'CANT (KG)', 'IVA', 'P.UNIT', 'NETO', 'IVA $']],
-      body: tableRows,
-      headStyles: { fillColor: [160, 0, 0], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'center' },
-      columnStyles: {
-        0: { halign: 'left', cellWidth: 70 },
-        1: { halign: 'center', cellWidth: 20 },
-        2: { halign: 'center', cellWidth: 14 },
-        3: { halign: 'right', cellWidth: 28 },
-        4: { halign: 'right', cellWidth: 30 },
-        5: { halign: 'right', cellWidth: 28 },
-      },
-      alternateRowStyles: { fillColor: [253, 245, 245] },
-      margin: { left: 10, right: 10 },
-      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2.5 },
-      bodyStyles: { textColor: [40, 40, 40] },
-    });
-
-    const finalY = (doc as any).lastAutoTable?.finalY || 140;
-    const footerY = pH - 42;
-
-    // ── TOTALES ─────────────────────────────────────────────────────────
-    const subtotal = Number(sale.subtotal_ars || 0);
-    const iva = Number(sale.iva_ars || 0);
-    const percepciones = Number(sale.percepciones_iibb_ars || 0) + Number(sale.percepciones_iva_ars || 0);
-    const total = Number(sale.monto_facturado_ars || sale.total_real_ars || 0);
-
-    const totalsX = pW - 10;
-    let totalsStartY = finalY + 6;
-    if (totalsStartY + 46 > footerY) {
-      doc.addPage();
-      totalsStartY = 20;
-    }
-
-    doc.setDrawColor(200);
-    doc.setLineWidth(0.2);
-    doc.rect(pW - 80, totalsStartY - 4, 70, 42);
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(60, 60, 60);
-    doc.text('SUBTOTAL NETO:', totalsX - 68, totalsStartY + 2);
-    doc.text(`$${subtotal.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 2, { align: 'right' });
-    doc.text('IVA:', totalsX - 68, totalsStartY + 9);
-    doc.text(`$${iva.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 9, { align: 'right' });
-    if (percepciones > 0) {
-      doc.text('TRIBUTOS/PERC:', totalsX - 68, totalsStartY + 16);
-      doc.text(`$${percepciones.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 16, { align: 'right' });
-    }
-    doc.setDrawColor(180);
-    doc.line(pW - 80, totalsStartY + 20, pW - 10, totalsStartY + 20);
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(20, 20, 20);
-    doc.text('TOTAL:', totalsX - 68, totalsStartY + 28);
-    doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, totalsStartY + 28, { align: 'right' });
-
-    // ── SECCIÓN FISCAL: QR + CAE NC ─────────────────────────────────────
-    doc.setDrawColor(180);
-    doc.setLineWidth(0.3);
-    doc.line(10, footerY, pW - 10, footerY);
-
-    try {
-      const qrDataUrl = await generateAfipQR(saleNC, EMISOR);
-      doc.addImage(qrDataUrl, 'PNG', 12, footerY + 4, 30, 30);
-    } catch (e) {
-      console.warn('No se pudo generar el QR para la NC:', e);
-    }
-
-    doc.setFontSize(8);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(180, 0, 0);
-    doc.text('NOTA DE CRÉDITO AUTORIZADA POR AFIP / ARCA', 46, footerY + 9);
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(50, 50, 50);
-    const vtoNcLabel = sale.vto_cae_nota_credito ? `  |  Vto. CAE: ${formatCalendarDate(sale.vto_cae_nota_credito)}` : '';
-    doc.text(`CAE N°: ${sale.cae_nota_credito}${vtoNcLabel}`, 46, footerY + 16);
-    doc.text(`Anula Comprobante: ${String(EMISOR.punto_venta).padStart(4,'0')}-${sale.nro_comprobante || 'N/A'}`, 46, footerY + 22);
-    doc.text(`Tipo NC: ${cbte.descripcion} ${cbte.letra}`, 46, footerY + 28);
-    doc.setFontSize(6.5);
-    doc.setFont('helvetica', 'italic');
-    doc.setTextColor(120);
-    doc.text('Consulte la validez en www.afip.gob.ar/fe/qr', 46, footerY + 34);
-
-    // Borde general
-    doc.setDrawColor(160);
-    doc.setLineWidth(0.5);
-    doc.rect(5, 5, pW - 10, pH - 10);
-
-    const nroNCFile = sale.nro_comprobante_nc || sale.id;
-    doc.save(`NotaCredito_${cbte.letra}_${String(EMISOR.punto_venta).padStart(4,'0')}_${nroNCFile}.pdf`);
-
   } catch (error) {
     console.error('Error generando PDF de Nota de Crédito:', error);
     toast.error('Error al generar el PDF de la NC. Revise la consola.');
@@ -878,20 +993,30 @@ export const generateQuotationPDF = (quotation: any) => {
     doc.text(`CUIT: ${quotation.client.cuit || 'S/D'}`, 13, rY + 17);
     doc.text(`Domicilio: ${quotation.client.direccion || 'No especificado'}`, 75, rY + 12);
 
-    // Items Table — Precio final con recargo interno incluido para cuadrar con Total sin exponer IVA
+    // Items Table — Precio real neto sin IVA (igual que REM, por fuera de ARCA)
     const cotizacion = Number(quotation.cotizacion_dolar_usada || 1);
+    let computedTotalUsd = 0;
+    let computedTotalArs = 0;
+
     const tableRows = quotation.items.map((item: any) => {
-      const cantKg = Number(item.cantidad);
-      const ivaFactor = 1 + Number(item.iva_tasa ?? 21) / 100;
-      const precioUsdFinal = Number(item.precio_unitario_usd || 0) * ivaFactor;
-      const subtotalUsdFinal = cantKg * precioUsdFinal;
-      const subtotalArsFinal = subtotalUsdFinal * cotizacion;
+      const cantKg = Number(item.cantidad || 0);
+      const precioUsdReal = Number(item.precio_unitario_usd || 0);
+      const precioArsReal =
+        Number(item.precio_unitario_ars || 0) > 0
+          ? Number(item.precio_unitario_ars)
+          : precioUsdReal * cotizacion;
+      const subtotalUsdReal = cantKg * precioUsdReal;
+      const subtotalArsReal = cantKg * precioArsReal;
+
+      computedTotalUsd += subtotalUsdReal;
+      computedTotalArs += subtotalArsReal;
+
       return [
         item.descripcion || 'Ítem',
         `${cantKg.toFixed(2)} KG`,
-        `USD ${precioUsdFinal.toFixed(2)}`,
-        `USD ${subtotalUsdFinal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        `$${subtotalArsFinal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `USD ${precioUsdReal.toFixed(2)}`,
+        `USD ${subtotalUsdReal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        `$${subtotalArsReal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       ];
     });
 
@@ -914,8 +1039,8 @@ export const generateQuotationPDF = (quotation: any) => {
 
     const finalY = (doc as any).lastAutoTable?.finalY || 150;
     const footerY = pH - 22;
-    const totalArs = Number(quotation.total_real_ars || 0);
-    const totalUsd = totalArs / cotizacion;
+    const totalArs = computedTotalArs;
+    const totalUsd = cotizacion > 0 ? computedTotalUsd || totalArs / cotizacion : computedTotalUsd;
 
     const totalsX = pW - 10;
     let tY = finalY + 6;

@@ -7,12 +7,14 @@ interface CsvDropzoneBarProps {
   loadedFileName: string | null;
   loadedItemCount: number;
   onCsvParsed: (result: ParsedCsvResult, fileName: string) => void;
+  defaultIvaTasa?: number;
 }
 
 export const CsvDropzoneBar = ({
   loadedFileName,
   loadedItemCount,
   onCsvParsed,
+  defaultIvaTasa = 21,
 }: CsvDropzoneBarProps) => {
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -21,7 +23,7 @@ export const CsvDropzoneBar = ({
     const reader = new FileReader();
     reader.onload = (evt) => {
       const text = (evt.target?.result as string) || '';
-      const parsed = parseDispatchCsv(text);
+      const parsed = parseDispatchCsv(text, defaultIvaTasa);
       if (!parsed) {
         toast.error('El archivo CSV está vacío o no tiene el formato esperado');
         return;

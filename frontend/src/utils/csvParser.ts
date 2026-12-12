@@ -10,7 +10,7 @@ export interface ParsedCsvResult {
  * Parsea el CSV exportado por el sistema de stock (separado por ';').
  * Columnas esperadas: [0, 1, destino, 3, producto_nombre, cantidad]
  */
-export function parseDispatchCsv(text: string): ParsedCsvResult | null {
+export function parseDispatchCsv(text: string, defaultIvaTasa: number = 21): ParsedCsvResult | null {
   const lines = text
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
@@ -45,7 +45,7 @@ export function parseDispatchCsv(text: string): ParsedCsvResult | null {
       cantidad,
       precio: '',
       moneda: 'USD',
-      iva_tasa: 21,
+      iva_tasa: defaultIvaTasa,
       subtotal_usd: 0,
     });
   });

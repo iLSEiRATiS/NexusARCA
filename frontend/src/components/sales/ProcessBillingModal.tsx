@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../services/api';
 import { toast } from 'sonner';
 import { usePrivacy } from '../../context/PrivacyContext';
+import { parseArgNumber } from '../../utils/format';
 import { 
   ShieldCheck, 
   FileQuestion, 
@@ -45,21 +46,20 @@ export const ProcessBillingModal = ({
     percepciones_iibb_ars: 0,
     percepciones_iva_ars: 0
   });
+  const [usarDolarManual, setUsarDolarManual] = useState(false);
+  const [dolarManual, setDolarManual] = useState<string>('');
+  const [mostrarMontoUsd, setMostrarMontoUsd] = useState(true);
 
   useEffect(() => {
     if (!sale) return;
 
     const initialPrices: Record<number, { price: number; currency: 'USD' | 'ARS' }> = {};
-    const splitRatio =
-      isManagementUnlocked && sale.porcentaje_split !== undefined
-        ? Number(sale.porcentaje_split) / 100
-        : 1;
 
     sale.items?.forEach((item: any) => {
       const precioUsd = Number(item.precio_unitario_usd) || 0;
       const basePrice = precioUsd > 0 ? precioUsd : Number(item.precio_unitario_ars) || 0;
       initialPrices[item.id] = { 
-        price: basePrice * splitRatio, 
+        price: basePrice, 
         currency: precioUsd > 0 ? 'USD' : 'ARS'
       };
     });
@@ -71,18 +71,26 @@ export const ProcessBillingModal = ({
       percepciones_iibb_ars: Number(sale.percepciones_iibb_ars) || 0,
       percepciones_iva_ars: Number(sale.percepciones_iva_ars) || 0
     });
+    setUsarDolarManual(false);
+    setDolarManual('');
+    setMostrarMontoUsd(sale.mostrar_monto_usd !== false);
   }, [sale]);
 
-  const effectiveDolar = Number(dolarRate) || Number(sale?.cotizacion_dolar_usada) || 1000;
+  const baseDolar = Number(dolarRate) || Number(sale?.cotizacion_dolar_usada) || 1000;
+  const parsedManual = parseArgNumber(dolarManual);
+  const effectiveDolar =
+    usarDolarManual && parsedManual > 0 ? parsedManual : baseDolar;
 
   const billMutation = useMutation({
     mutationFn: async () => {
       if (!sale) return;
+      const finalMode = isManagementUnlocked ? billingParams.mode : 'ARCA';
       const res = await api.post(`/sales/${sale.id}/bill`, {
         ...billingParams,
-        mode: isManagementUnlocked ? billingParams.mode : 'ARCA',
-        monto_interno: isManagementUnlocked ? undefined : 0,
-        cotizacion_usada: effectiveDolar
+        mode: finalMode,
+        monto_interno: 0,
+        cotizacion_usada: effectiveDolar,
+        mostrar_monto_usd: mostrarMontoUsd,
       });
       return res.data;
     },
@@ -161,10 +169,10 @@ export const ProcessBillingModal = ({
           <div className="flex items-center gap-5">
             <div className="text-right hidden sm:block bg-slate-800/80 px-3.5 py-2 rounded border border-slate-700/60">
               <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest flex items-center justify-end gap-1">
-                <DollarSign size={10} className="text-emerald-400" /> Dólar BNA
+                <DollarSign size={10} className="text-emerald-400" /> {usarDolarManual ? 'Dólar Manual' : 'Dólar BNA'}
               </p>
               <p className="text-sm font-black text-white font-mono">
-                ${Number(dolarRate || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                ${effectiveDolar.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>
             </div>
             <button 
@@ -394,6 +402,95 @@ export const ProcessBillingModal = ({
             )}
           </div>
 
+          {/* Opciones de Dólar Manual y Leyenda USD en Comprobante (ARCA y REMITO) */}
+          <div className="bg-white border border-slate-200 p-5 rounded-sm shadow-sm space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="font-bold text-slate-900 text-sm">Precio dólar manual</p>
+                <p className="text-xs text-slate-600">
+                  Emitir usando un valor de dólar anterior en lugar del dólar del día (${baseDolar.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={usarDolarManual}
+                onClick={() => {
+                  const next = !usarDolarManual;
+                  setUsarDolarManual(next);
+                  if (next && !dolarManual) {
+                    setDolarManual(String(baseDolar));
+                  }
+                }}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                  usarDolarManual ? 'bg-blue-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition ${
+                    usarDolarManual ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {usarDolarManual && (
+              <div className="max-w-xs">
+                <label className="block text-xs font-bold text-blue-900 mb-1">
+                  Valor del dólar a aplicar (ARS)
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-bold">$</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={dolarManual}
+                    onChange={(e) => setDolarManual(e.target.value)}
+                    placeholder="Ej: 1450,00"
+                    className="w-full bg-slate-50 border-2 border-blue-400 focus:border-blue-600 focus:bg-white rounded pl-7 pr-3 py-2 font-mono font-black text-slate-900 outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <p className="font-bold text-slate-900 text-sm">
+                  {billingParams.mode === 'REMITO' && isManagementUnlocked
+                    ? 'Mostrar monto en USD y cotización en el REM'
+                    : 'Mostrar monto en USD en la factura'}
+                </p>
+                <p className="text-xs text-slate-600">
+                  Imprime &ldquo;
+                  {billingParams.mode === 'REMITO' && isManagementUnlocked
+                    ? 'Monto total en USD'
+                    : 'Monto en USD de factura'}
+                  : $
+                  {(effectiveDolar > 0 ? calculateFinalTotal / effectiveDolar : 0).toLocaleString('es-AR', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                  &rdquo; con cotización ${effectiveDolar.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mostrarMontoUsd}
+                onClick={() => setMostrarMontoUsd((v) => !v)}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                  mostrarMontoUsd ? 'bg-blue-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition ${
+                    mostrarMontoUsd ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
           {/* Impactar Cuenta Corriente */}
           <label className="flex items-center gap-4 bg-white border border-slate-200 p-5 rounded-sm cursor-pointer hover:border-blue-500 transition-all shadow-sm">
             <input 
@@ -446,7 +543,7 @@ export const ProcessBillingModal = ({
               <button 
                 type="button"
                 onClick={() => billMutation.mutate()}
-                disabled={billMutation.isPending || calculateFinalTotal === 0 || modalSuperaTopeCF}
+                disabled={billMutation.isPending || calculateFinalTotal === 0 || modalSuperaTopeCF || (usarDolarManual && parsedManual <= 0)}
                 className="w-2/3 sm:w-auto px-8 py-3.5 bg-blue-600 text-white font-black text-xs uppercase tracking-widest rounded transition-all hover:bg-blue-700 flex items-center justify-center gap-2.5 disabled:bg-slate-800 disabled:text-slate-500 shadow-lg shadow-blue-900/30"
               >
                 {billMutation.isPending ? (

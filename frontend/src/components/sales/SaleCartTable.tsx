@@ -22,6 +22,7 @@ interface SaleCartTableProps {
   focusFirstPriceSignal?: number;
   stepNumber?: string;
   title?: string;
+  showIva?: boolean;
 }
 
 const STANDARD_IVA_RATES = [21, 10.5, 27, 5, 2.5, 0];
@@ -36,6 +37,7 @@ export const SaleCartTable = ({
   focusFirstPriceSignal = 0,
   stepNumber = '2',
   title = 'Artículos y Precios',
+  showIva = true,
 }: SaleCartTableProps) => {
   const priceRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -163,7 +165,7 @@ export const SaleCartTable = ({
                   <th className="py-2.5 px-1.5 text-center w-20">Kilos</th>
                   <th className="py-2.5 px-1.5 text-center w-24">Moneda</th>
                   <th className="py-2.5 px-1.5 text-right w-32">Precio Unit.</th>
-                  <th className="py-2.5 px-1.5 text-center w-20">IVA</th>
+                  {showIva && <th className="py-2.5 px-1.5 text-center w-20">IVA</th>}
                   <th className="py-2.5 px-2 text-right w-32">Subtotal ARS</th>
                   <th className="py-2.5 px-1 text-center w-10"></th>
                 </tr>
@@ -264,19 +266,21 @@ export const SaleCartTable = ({
                       </td>
 
                       {/* IVA % */}
-                      <td className="py-3 px-2">
-                        <select
-                          value={currentIva}
-                          onChange={(e) => onUpdateItem(item.id, 'iva_tasa', Number(e.target.value))}
-                          className="w-full bg-white border border-slate-300 focus:border-blue-600 rounded-md outline-none font-bold text-slate-900 text-sm text-center py-2 px-1 cursor-pointer"
-                        >
-                          {ivaOptions.map((rate) => (
-                            <option key={rate} value={rate}>
-                              {rate}%
-                            </option>
-                          ))}
-                        </select>
-                      </td>
+                      {showIva && (
+                        <td className="py-3 px-2">
+                          <select
+                            value={currentIva}
+                            onChange={(e) => onUpdateItem(item.id, 'iva_tasa', Number(e.target.value))}
+                            className="w-full bg-white border border-slate-300 focus:border-blue-600 rounded-md outline-none font-bold text-slate-900 text-sm text-center py-2 px-1 cursor-pointer"
+                          >
+                            {ivaOptions.map((rate) => (
+                              <option key={rate} value={rate}>
+                                {rate}%
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
 
                       {/* Subtotal ARS */}
                       <td className="py-3 px-3 text-right">

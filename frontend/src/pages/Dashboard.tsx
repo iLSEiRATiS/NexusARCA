@@ -22,12 +22,11 @@ import {
   Clock,
   FileText,
   ArrowRight,
-  Calculator,
+  Users,
 } from 'lucide-react';
 
 import { clientService } from '../services/clientService';
 import { currencyService } from '../services/currencyService';
-import { quotationService } from '../services/quotationService';
 import api from '../services/api';
 import { usePrivacy } from '../context/PrivacyContext';
 import { getLocalDateString } from '../utils/format';
@@ -76,11 +75,6 @@ const Dashboard = () => {
     },
   });
 
-  const { data: quotationsData } = useQuery({
-    queryKey: ['quotations'],
-    queryFn: () => quotationService.getAll(1, 1000),
-  });
-
   const { data: configData } = useQuery({
     queryKey: ['config'],
     queryFn: async () => {
@@ -95,17 +89,14 @@ const Dashboard = () => {
   });
 
   const sales = salesData?.data || [];
-  const quotations = quotationsData?.data || [];
 
-  // Filtrar ventas visibles según Modo Fiscal Oficial vs Gestión Comercial y excluir ANULADAS
+  // Filtrar ventas visibles según Modo Fiscal Oficial vs Gestión Comercial y excluir ANULADAS y borradores sin CAE
   const activeVisibleSales = useMemo(() => {
     return sales.filter((s: any) => {
       if (s.estado_factura === 'ANULADA') return false;
-      if (!isManagementUnlocked) {
-        const isInternalRemito =
-          String(s.tipo_comprobante || '').toLowerCase() === 'remito' && !s.cae;
-        if (isInternalRemito) return false;
-      }
+      const isInternalRemito = String(s.tipo_comprobante || '').toLowerCase() === 'remito' && !s.cae;
+      if (!isManagementUnlocked && isInternalRemito) return false;
+      if (!isInternalRemito && !s.cae && s.estado_factura === 'PENDIENTE') return false;
       return true;
     });
   }, [sales, isManagementUnlocked]);
@@ -150,19 +141,10 @@ const Dashboard = () => {
       0
     );
 
-    // 4a. Por cobrar Interno (Remitos) — solo Modo Gestión Comercial
+    // 4. Por cobrar Interno (Presupuestos REM) — solo Modo Gestión Comercial
     const internoDebtors = clients.filter((c: any) => Number(c.saldo_interno || 0) < -0.05);
     const totalInternoDebt = internoDebtors.reduce(
       (acc: number, c: any) => acc + Math.abs(Number(c.saldo_interno || 0)),
-      0
-    );
-
-    // 4b. Presupuestos activos (Pendientes / Aceptados) — mostrado en Modo Fiscal Oficial
-    const activeQuotes = quotations.filter(
-      (q: any) => q.estado === 'PENDIENTE' || q.estado === 'ACEPTADO'
-    );
-    const totalActiveQuotes = activeQuotes.reduce(
-      (acc: number, q: any) => acc + Number(q.total_real_ars || 0),
       0
     );
 
@@ -176,10 +158,8 @@ const Dashboard = () => {
       fiscalDebtorsCount: fiscalDebtors.length,
       totalInternoDebt,
       internoDebtorsCount: internoDebtors.length,
-      totalActiveQuotes,
-      activeQuotesCount: activeQuotes.length,
     };
-  }, [activeVisibleSales, clients, quotations, todayStr, currentMonth, currentYear, prevMonth, prevMonthYear]);
+  }, [activeVisibleSales, clients, todayStr, currentMonth, currentYear, prevMonth, prevMonthYear]);
 
   // ── Datos del gráfico (Últimos 7 días o Últimos 6 meses) ──
   const chartData = useMemo(() => {
@@ -397,7 +377,7 @@ const Dashboard = () => {
           </p>
         </div>
 
-        {/* 4. Tarjeta Dinámica: Por Cobrar Interno (Modo Gestión) o Presupuestos Activos (Modo Fiscal) */}
+        {/* 4. Tarjeta Dinámica: Por Cobrar Presupuestos REM (Modo Gestión) o Clientes en Padrón (Modo Fiscal) */}
         {isManagementUnlocked ? (
           <div
             className={`bg-white border-2 rounded-xl p-5 shadow-xs flex flex-col justify-between space-y-3 ${
@@ -405,7 +385,7 @@ const Dashboard = () => {
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-slate-700">Por Cobrar (Remitos)</span>
+              <span className="text-sm font-extrabold text-slate-700">Por Cobrar (Presupuestos REM)</span>
               <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
                 <Clock size={19} />
               </div>
@@ -419,25 +399,23 @@ const Dashboard = () => {
             </p>
             <p className="text-sm text-slate-600 pt-2 border-t border-slate-100">
               {kpis.internoDebtorsCount === 0
-                ? 'Sin remitos pendientes'
-                : `${kpis.internoDebtorsCount} ${kpis.internoDebtorsCount === 1 ? 'cliente con remitos' : 'clientes con remitos'}`}
+                ? 'Sin REM pendientes de cobro'
+                : `${kpis.internoDebtorsCount} ${kpis.internoDebtorsCount === 1 ? 'cliente con REM pendiente' : 'clientes con REM pendientes'}`}
             </p>
           </div>
         ) : (
           <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs flex flex-col justify-between space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-slate-700">Presupuestos Abiertos</span>
+              <span className="text-sm font-extrabold text-slate-700">Clientes Registrados</span>
               <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
-                <Calculator size={19} />
+                <Users size={19} />
               </div>
             </div>
             <p className="text-2xl sm:text-3xl font-black font-mono text-slate-900 tracking-tight">
-              {formatPesos(kpis.totalActiveQuotes)}
+              {clients.length}
             </p>
             <p className="text-sm text-slate-600 pt-2 border-t border-slate-100">
-              {kpis.activeQuotesCount === 0
-                ? 'Sin presupuestos pendientes'
-                : `${kpis.activeQuotesCount} ${kpis.activeQuotesCount === 1 ? 'presupuesto activo' : 'presupuestos activos'}`}
+              {Math.max(0, clients.length - kpis.fiscalDebtorsCount)} sin deuda fiscal pendiente
             </p>
           </div>
         )}
@@ -484,7 +462,7 @@ const Dashboard = () => {
         </div>
 
         <div className="h-[280px] w-full min-w-0">
-          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={260}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={260} debounce={50}>
             <BarChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
               <XAxis
@@ -620,7 +598,7 @@ const Dashboard = () => {
                           {s.client?.razon_social || 'Consumidor Final'}
                         </span>
                         <span className="text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-md">
-                          {s.tipo_comprobante}
+                          {s.tipo_comprobante === 'Remito' ? 'Presupuesto REM' : s.tipo_comprobante}
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5">

@@ -86,13 +86,8 @@ const NewQuotationPage = () => {
   }, 0);
 
   const totalArs = totalUsd * cotizacion;
-  const totalIvaArs = cart.reduce((acc, item) => {
-    const precioNum = parseArgNumber(item.precio);
-    const cantNum = parseArgNumber(item.cantidad);
-    const priceInArs = item.moneda === 'USD' ? precioNum * cotizacion : precioNum;
-    return acc + cantNum * priceInArs * (parseArgNumber(item.iva_tasa) / 100);
-  }, 0);
-  const totalPresupuesto = totalArs + totalIvaArs;
+  // Presupuestos trabajan por fuera de ARCA (igual que REM): precio real sin IVA
+  const totalPresupuesto = totalArs;
 
   const itemsSinPrecio = cart.filter((i) => parseArgNumber(i.precio) <= 0).length;
   const itemsSinDescripcion = cart.filter((i) => !i.descripcion.trim()).length;
@@ -160,7 +155,7 @@ const NewQuotationPage = () => {
         cantidad: 1,
         precio: '',
         moneda: 'USD',
-        iva_tasa: 21,
+        iva_tasa: 0,
         subtotal_usd: 0,
       },
     ]);
@@ -203,7 +198,7 @@ const NewQuotationPage = () => {
             descripcion: item.descripcion.trim(),
             cantidad: parseArgNumber(item.cantidad),
             precio_unitario_usd: precio_usd,
-            iva_tasa: parseArgNumber(item.iva_tasa),
+            iva_tasa: 0,
           };
         }),
         validez_dias: validezDias,
@@ -341,6 +336,7 @@ const NewQuotationPage = () => {
         loadedFileName={loadedCsvName}
         loadedItemCount={cart.length}
         onCsvParsed={handleCsvParsed}
+        defaultIvaTasa={0}
       />
 
       {/* Layout Principal */}
@@ -377,6 +373,7 @@ const NewQuotationPage = () => {
             focusFirstPriceSignal={focusFirstPriceSignal}
             stepNumber="2"
             title="Artículos y Precios"
+            showIva={false}
           />
         </div>
 
@@ -407,17 +404,10 @@ const NewQuotationPage = () => {
                   U$D {totalUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
-
-              <div className="flex justify-between items-center">
-                <span className="text-slate-700 font-semibold">IVA incluido en el total</span>
-                <span className="font-mono font-bold text-slate-900">
-                  ${totalIvaArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
             </div>
 
             <div className="bg-emerald-50 border-2 border-emerald-200 rounded-lg p-4 space-y-1">
-              <p className="text-sm font-extrabold text-emerald-900">Total Estimado Final (ARS)</p>
+              <p className="text-sm font-extrabold text-emerald-900">Total Real del Presupuesto (ARS)</p>
               <p className="text-3xl font-black font-mono text-emerald-800 tracking-tight">
                 ${totalPresupuesto.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>

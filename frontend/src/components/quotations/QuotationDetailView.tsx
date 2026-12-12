@@ -81,7 +81,14 @@ export const QuotationDetailView: React.FC<QuotationDetailViewProps> = ({
   };
 
   const cotizacion = Number(quotation.cotizacion_dolar_usada || 0);
-  const totalArs = Number(quotation.total_real_ars || 0);
+  // Precio real sin IVA (igual que REM)
+  const totalArs =
+    quotation.items && quotation.items.length > 0
+      ? quotation.items.reduce(
+          (acc: number, it: any) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_ars || 0),
+          0
+        )
+      : Number(quotation.total_real_ars || 0);
   const canConvert = quotation.estado === 'PENDIENTE' || quotation.estado === 'ACEPTADO';
 
   return (

@@ -27,7 +27,6 @@ import { generateSalePDF } from '../services/pdfService';
 import api from '../services/api';
 import { parseArgNumber } from '../utils/format';
 import type { ParsedCsvResult } from '../utils/csvParser';
-import { usePrivacy } from '../context/PrivacyContext';
 import { SaleCartTable, type CartItem } from '../components/sales/SaleCartTable';
 import { ClientSearchInput } from '../components/sales/ClientSearchInput';
 import { QuickClientModal } from '../components/sales/QuickClientModal';
@@ -43,7 +42,6 @@ const CONDICION_IVA_LABELS: Record<string, string> = {
 
 const NewSalePage = () => {
   const queryClient = useQueryClient();
-  const { isManagementUnlocked } = usePrivacy();
 
   const [fechaVtoPago, setFechaVtoPago] = useState('');
   const [clientCuit, setClientCuit] = useState('');
@@ -52,7 +50,11 @@ const NewSalePage = () => {
   const [tipoComprobante, setTipoComprobante] = useState('Factura A');
   const [percepcionIIBB, setPercepcionIIBB] = useState<number | string>('');
   const [percepcionIVA, setPercepcionIVA] = useState<number | string>('');
-  const [cobroInterno, setCobroInterno] = useState<number | string>('');
+
+  // Opciones ARCA de Dólar Manual y Leyenda USD en Factura
+  const [usarDolarManual, setUsarDolarManual] = useState(false);
+  const [dolarManual, setDolarManual] = useState<string>('');
+  const [mostrarMontoUsd, setMostrarMontoUsd] = useState(true);
 
   // UI helpers
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
@@ -78,17 +80,14 @@ const NewSalePage = () => {
     queryFn: currencyService.getDolarOficial,
   });
 
-  const cotizacion = Number(dolar || 1);
-
-  // Si se bloquea el Modo Gestión, limpiar cobro interno y volver a Factura fiscal
-  useEffect(() => {
-    if (!isManagementUnlocked) {
-      setCobroInterno('');
-      if (tipoComprobante === 'Remito') {
-        setTipoComprobante('Factura A');
-      }
-    }
-  }, [isManagementUnlocked, tipoComprobante]);
+  const cotizacionBna = Number(dolar || 1);
+  const parsedDolarManual = parseArgNumber(dolarManual);
+  const cotizacion = usarDolarManual
+    ? parsedDolarManual > 0
+      ? parsedDolarManual
+      : cotizacionBna
+    : cotizacionBna;
+  const dolarManualInvalido = usarDolarManual && parsedDolarManual <= 0;
 
   // Búsqueda y selección de cliente
   const cleanInputCuit = clientCuit.replace(/[-\s.]/g, '');
@@ -115,18 +114,16 @@ const NewSalePage = () => {
     if (selectedClient) {
       setUnmatchedCsvClient(null);
       setTipoComprobante((prev) => {
-        if (prev === 'Remito' && isManagementUnlocked) return prev;
+        if (prev === 'Remito') return prev;
         return ['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(selectedClient.condicion_iva)
           ? 'Factura A'
-          : 'Factura B';
+          : 'Remito';
       });
     }
-  }, [selectedClient?.id, selectedClient?.condicion_iva, isManagementUnlocked]);
+  }, [selectedClient?.id, selectedClient?.condicion_iva]);
 
   const isFacturaADisabled =
     selectedClient && !['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(selectedClient.condicion_iva);
-  const isFacturaBDisabled =
-    selectedClient && ['RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO'].includes(selectedClient.condicion_iva);
 
   // Recalcular subtotales en vivo con la cotización actual
   const totalUsd = cart.reduce((acc, item) => {
@@ -149,11 +146,10 @@ const NewSalePage = () => {
       ? 0
       : parseArgNumber(percepcionIIBB) + parseArgNumber(percepcionIVA);
 
-  // Cobro interno / Split (solo en Modo Gestión Comercial)
-  const cobroInternoNum = isManagementUnlocked ? parseArgNumber(cobroInterno) : 0;
-  const tieneCobroInterno = cobroInternoNum > 0 && tipoComprobante !== 'Remito';
-  const cobroInternoExcedeNeto =
-    tieneCobroInterno && totalArs > 0 && cobroInternoNum >= totalArs - 0.01;
+  // Split desactivado: las facturas ARCA y los Presupuestos (REM) se emiten como comprobantes separados
+  const cobroInternoNum = 0;
+  const tieneCobroInterno = false;
+  const cobroInternoExcedeNeto = false;
 
   const netoInterno = tieneCobroInterno ? Math.min(cobroInternoNum, totalArs) : 0;
   const netoOficial = tieneCobroInterno ? Math.max(0, totalArs - netoInterno) : totalArs;
@@ -162,7 +158,6 @@ const NewSalePage = () => {
 
   const totalFacturaOficial = netoOficial + ivaOficial + percepcionesTotal;
   const totalRemitoInterno = netoInterno;
-  const totalOperacion = totalFacturaOficial + totalRemitoInterno;
 
   // Validaciones de negocio
   const isConsumidorFinalSinCuit =
@@ -190,8 +185,11 @@ const NewSalePage = () => {
     if (cobroInternoExcedeNeto) {
       list.push('El cobro interno no puede igualar o superar el subtotal neto (usá Remito Interno si toda la venta es interna)');
     }
+    if (dolarManualInvalido) {
+      list.push('Ingresar un precio de dólar manual mayor a 0');
+    }
     return list;
-  }, [selectedClient, cart.length, itemsSinDescripcion, itemsSinPrecio, superaTopeCF, cobroInternoExcedeNeto]);
+  }, [selectedClient, cart.length, itemsSinDescripcion, itemsSinPrecio, superaTopeCF, cobroInternoExcedeNeto, dolarManualInvalido]);
 
   const isReadyToEmit = missingRequirements.length === 0;
 
@@ -321,8 +319,10 @@ const NewSalePage = () => {
       percepciones_iibb_ars: isRemito ? 0 : parseArgNumber(percepcionIIBB),
       percepciones_iva_ars: isRemito ? 0 : parseArgNumber(percepcionIVA),
       fecha_vto_pago: fechaVtoPago ? fechaVtoPago : undefined,
-      // Enviar 0 explícito en Modo Fiscal o sin split para garantizar facturación 100% oficial (evita fallback a porcentaje_facturacion)
-      monto_interno: isManagementUnlocked && tieneCobroInterno ? cobroInternoNum : 0,
+      // Facturación 100% independiente (sin Split)
+      monto_interno: 0,
+      cotizacion_dolar_manual: usarDolarManual && parsedDolarManual > 0 ? parsedDolarManual : undefined,
+      mostrar_monto_usd: mostrarMontoUsd,
     };
     createSaleMutation.mutate(payload);
   };
@@ -336,7 +336,9 @@ const NewSalePage = () => {
     setPercepcionIIBB('');
     setPercepcionIVA('');
     setFechaVtoPago('');
-    setCobroInterno('');
+    setUsarDolarManual(false);
+    setDolarManual('');
+    setMostrarMontoUsd(true);
     setShowAdvancedOptions(false);
     setTipoComprobante('Factura A');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -345,9 +347,8 @@ const NewSalePage = () => {
   const hasAdvancedValues =
     parseArgNumber(percepcionIIBB) > 0 || parseArgNumber(percepcionIVA) > 0 || Boolean(fechaVtoPago);
 
-  const availableTypes = isManagementUnlocked
-    ? ['Factura A', 'Factura B', 'Remito']
-    : ['Factura A', 'Factura B'];
+  // Opciones únicas de comprobante: Factura A (Oficial ARCA) o Presupuesto (REM sin IVA)
+  const availableTypes = ['Factura A', 'Remito'];
 
   if (isLoadingClients) {
     return (
@@ -376,10 +377,10 @@ const NewSalePage = () => {
               <CheckCircle2 size={38} />
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              {isFiscal ? '¡Factura Autorizada por ARCA!' : '¡Comprobante Emitido!'}
+              {isFiscal ? '¡Factura Autorizada por ARCA!' : '¡Presupuesto Emitido!'}
             </h1>
             <p className="text-emerald-100 text-base font-semibold">
-              {emittedSale.tipo_comprobante}
+              {emittedSale.tipo_comprobante === 'Remito' ? 'Presupuesto' : emittedSale.tipo_comprobante}
               {emittedSale.nro_comprobante ? ` N° ${emittedSale.nro_comprobante}` : ''}
             </p>
           </div>
@@ -463,11 +464,11 @@ const NewSalePage = () => {
               </button>
 
               <Link
-                to="/facturacion"
+                to={emittedSale.tipo_comprobante === 'Remito' ? '/cotizaciones' : '/facturacion'}
                 className="w-full bg-white hover:bg-slate-100 text-slate-800 border-2 border-slate-300 py-3.5 px-5 rounded-lg font-extrabold text-base flex items-center justify-center gap-2 transition-colors"
               >
                 <List size={20} />
-                Ver listado de facturas
+                {emittedSale.tipo_comprobante === 'Remito' ? 'Ver Presupuestos' : 'Ver Facturas ARCA'}
               </Link>
             </div>
           </div>
@@ -483,19 +484,31 @@ const NewSalePage = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b-2 border-slate-900 pb-4 gap-4">
         <div>
           <Link
-            to="/facturacion"
+            to={tipoComprobante === 'Remito' ? '/cotizaciones' : '/facturacion'}
             className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-600 hover:text-slate-900 mb-1 transition-colors"
           >
-            <ArrowLeft size={16} /> Volver al listado de facturas
+            <ArrowLeft size={16} />{' '}
+            {tipoComprobante === 'Remito' ? 'Volver a Presupuestos' : 'Volver a Facturas ARCA'}
           </Link>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
             Nueva Factura
           </h1>
         </div>
 
-        <div className="bg-blue-50 border border-blue-200 px-4 py-2.5 rounded-lg flex items-center gap-3 self-stretch sm:self-auto justify-between sm:justify-end">
-          <span className="text-sm font-bold text-blue-800 flex items-center gap-1">
-            <DollarSign size={16} /> Dólar BNA hoy:
+        <div
+          className={`px-4 py-2.5 rounded-lg flex items-center gap-3 self-stretch sm:self-auto justify-between sm:justify-end border ${
+            usarDolarManual
+              ? 'bg-amber-50 border-amber-300'
+              : 'bg-blue-50 border-blue-200'
+          }`}
+        >
+          <span
+            className={`text-sm font-bold flex items-center gap-1 ${
+              usarDolarManual ? 'text-amber-900' : 'text-blue-800'
+            }`}
+          >
+            <DollarSign size={16} />
+            {usarDolarManual ? 'Dólar manual aplicado:' : 'Dólar BNA hoy:'}
           </span>
           <span className="text-xl font-mono font-black text-slate-900">
             ${cotizacion.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -546,11 +559,9 @@ const NewSalePage = () => {
                 )}
               </div>
 
-              <div className={`grid gap-3 ${availableTypes.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
+              <div className="grid grid-cols-2 gap-3">
                 {availableTypes.map((t) => {
-                  const disabled =
-                    (t === 'Factura A' && isFacturaADisabled) ||
-                    (t === 'Factura B' && isFacturaBDisabled);
+                  const disabled = t === 'Factura A' && isFacturaADisabled;
                   const active = tipoComprobante === t;
                   return (
                     <button
@@ -562,11 +573,13 @@ const NewSalePage = () => {
                         disabled
                           ? 'border-slate-100 text-slate-400 bg-slate-50 cursor-not-allowed line-through'
                           : active
-                            ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
+                            ? t === 'Remito'
+                              ? 'bg-emerald-700 border-emerald-700 text-white shadow-sm'
+                              : 'bg-slate-900 border-slate-900 text-white shadow-sm'
                             : 'border-slate-300 bg-white text-slate-800 hover:border-blue-500 hover:bg-blue-50/40'
                       }`}
                     >
-                      {t === 'Remito' ? 'Remito Interno' : t}
+                      {t === 'Remito' ? 'Presupuesto' : t}
                     </button>
                   );
                 })}
@@ -585,6 +598,7 @@ const NewSalePage = () => {
             focusFirstPriceSignal={focusFirstPriceSignal}
             stepNumber="2"
             title="Artículos y Precios"
+            showIva={tipoComprobante !== 'Remito'}
           />
 
           {/* OPCIONES ADICIONALES COLAPSABLES (Percepciones y Vencimiento) */}
@@ -676,9 +690,125 @@ const NewSalePage = () => {
                 <FileCheck2 size={20} className="text-blue-600" />
                 Resumen Final
               </h2>
-              <span className="px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-extrabold">
-                {tipoComprobante === 'Remito' ? 'Remito Interno' : tipoComprobante}
+              <span
+                className={`px-2.5 py-1 rounded-md text-white text-xs font-extrabold ${
+                  tipoComprobante === 'Remito' ? 'bg-emerald-700' : 'bg-slate-900'
+                }`}
+              >
+                {tipoComprobante === 'Remito' ? 'Presupuesto' : tipoComprobante}
               </span>
+            </div>
+
+            {/* Opciones de Dólar Manual y Leyenda USD en PDF (para Facturas ARCA y REMs) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-4">
+              {/* Switch 1: Precio dólar manual */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-slate-900">Precio dólar manual</p>
+                    <p className="text-xs text-slate-600">
+                      Emitir con un dólar anterior en lugar del BNA del día (${cotizacionBna.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={usarDolarManual}
+                    onClick={() => {
+                      const next = !usarDolarManual;
+                      setUsarDolarManual(next);
+                      if (next && !dolarManual) {
+                        setDolarManual(String(cotizacionBna));
+                      }
+                    }}
+                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                      usarDolarManual ? 'bg-blue-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        usarDolarManual ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {usarDolarManual && (
+                  <div className="pt-1 animate-fade-in">
+                    <label className="block text-xs font-extrabold text-blue-900 mb-1">
+                      Valor del dólar a aplicar (ARS)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-bold">$</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={dolarManual}
+                        onChange={(e) => setDolarManual(e.target.value)}
+                        onFocus={(e) => e.target.select()}
+                        placeholder="Ej: 1450,00"
+                        className={`w-full bg-white rounded-md pl-7 pr-3 py-2 font-mono font-black text-base text-slate-900 outline-none border-2 transition-all ${
+                          dolarManualInvalido
+                            ? 'border-amber-400 focus:border-blue-600'
+                            : 'border-blue-400 focus:border-blue-600'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Switch 2: Mostrar monto en USD y cotización en el PDF (activado por defecto) */}
+              <div className="pt-3 border-t border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-slate-900">
+                      {tipoComprobante === 'Remito'
+                        ? 'Mostrar monto en USD y cotización en el REM'
+                        : 'Mostrar monto en USD en la factura'}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {tipoComprobante === 'Remito'
+                        ? 'Imprime el precio total en dólares y el dólar tomado en el PDF del remito'
+                        : 'Imprime “Monto en USD de factura” arriba de la cotización de referencia'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={mostrarMontoUsd}
+                    onClick={() => setMostrarMontoUsd((v) => !v)}
+                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                      mostrarMontoUsd ? 'bg-blue-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        mostrarMontoUsd ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {mostrarMontoUsd && cotizacion > 0 && (
+                  <div className="bg-blue-50/80 border border-blue-200 rounded-md px-3 py-2 text-xs text-blue-950 font-mono space-y-0.5">
+                    <p className="font-bold">
+                      {tipoComprobante === 'Remito' ? 'Monto total en USD' : 'Monto en USD de factura'}: $
+                      {(totalFacturaOficial / cotizacion).toLocaleString('es-AR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </p>
+                    <p className="text-slate-600">
+                      Cotización USD de referencia: $
+                      {cotizacion.toLocaleString('es-AR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Desglose único de importes */}
@@ -735,62 +865,14 @@ const NewSalePage = () => {
               )}
             </div>
 
-            {/* Cobro Interno (Split) — Visible en Modo Gestión Comercial */}
-            {isManagementUnlocked && tipoComprobante !== 'Remito' && (
-              <div className="bg-slate-900 p-4 rounded-lg space-y-2.5">
-                <label className="text-slate-200 font-bold text-sm block">
-                  Cobro Interno / Split (Opcional, en ARS)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold">$</span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={cobroInterno}
-                    onChange={(e) => setCobroInterno(e.target.value)}
-                    placeholder="0,00"
-                    className="w-full bg-slate-800 border border-slate-700 text-white font-mono font-extrabold text-base pl-7 pr-3 py-2 outline-none focus:border-blue-400 rounded-md transition-all"
-                  />
-                </div>
-                {tieneCobroInterno && (
-                  <div className="space-y-1 pt-1 text-xs">
-                    <div className="flex justify-between font-bold">
-                      <span className="text-slate-300">Factura Oficial ARCA:</span>
-                      <span className="text-emerald-400 font-mono">
-                        ${totalFacturaOficial.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                    <div className="flex justify-between font-bold">
-                      <span className="text-slate-300">Remito Interno:</span>
-                      <span className="text-amber-400 font-mono">
-                        ${totalRemitoInterno.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Total Gigante */}
             <div className="bg-blue-50 border-2 border-blue-200 rounded-lg p-4 space-y-1.5">
               <p className="text-sm font-extrabold text-blue-900">
-                {tieneCobroInterno
-                  ? 'Total Factura Oficial ARCA'
-                  : tipoComprobante === 'Remito'
-                    ? 'Total Remito Interno'
-                    : 'Total Final con IVA'}
+                {tipoComprobante === 'Remito' ? 'Total Presupuesto (sin IVA)' : 'Total Final con IVA'}
               </p>
               <p className="text-3xl font-black font-mono text-blue-700 tracking-tight">
                 ${totalFacturaOficial.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>
-              {tieneCobroInterno && (
-                <div className="flex justify-between items-center text-sm font-extrabold text-slate-800 pt-2 border-t border-blue-200">
-                  <span>Total Operación (+ Remito):</span>
-                  <span className="font-mono">
-                    ${totalOperacion.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </span>
-                </div>
-              )}
             </div>
 
             {/* Alerta Tope CF */}
@@ -830,7 +912,7 @@ const NewSalePage = () => {
             >
               <ShieldCheck size={22} />
               <span>
-                Emitir {tipoComprobante === 'Remito' ? 'Remito Interno' : tipoComprobante}
+                Emitir {tipoComprobante === 'Remito' ? 'Presupuesto' : tipoComprobante}
               </span>
             </button>
           </section>
@@ -866,12 +948,19 @@ const NewSalePage = () => {
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-600 font-semibold">Comprobante:</span>
                   <span className="font-extrabold text-blue-700">
-                    {tipoComprobante === 'Remito' ? 'Remito Interno' : tipoComprobante}
+                    {tipoComprobante === 'Remito' ? 'Presupuesto (REM sin IVA)' : tipoComprobante}
                   </span>
                 </div>
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-600 font-semibold">Artículos:</span>
                   <span className="font-bold text-slate-900">{cart.length}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-slate-600 font-semibold">Cotización USD:</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    ${cotizacion.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {usarDolarManual ? ' (Manual)' : ' (BNA)'}
+                  </span>
                 </div>
 
                 <div className="pt-3 border-t border-slate-200 flex justify-between items-center gap-4">

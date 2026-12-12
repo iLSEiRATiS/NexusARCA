@@ -19,7 +19,8 @@ export class SaleService {
     cotizacion_usada: number = 1000,
     percepciones_iibb_ars: number = 0,
     percepciones_iva_ars: number = 0,
-    monto_interno?: number
+    monto_interno?: number,
+    mostrar_monto_usd?: boolean
   ) {
     const sale = await prisma.sale.findUnique({
       where: { id: saleId },
@@ -143,6 +144,7 @@ export class SaleService {
       iva_ars,
       percepciones_iibb_ars: effPercIIBB,
       percepciones_iva_ars: effPercIVA,
+      ...(typeof mostrar_monto_usd === 'boolean' ? { mostrar_monto_usd } : {}),
       cotizacion_dolar_usada: safeCotizacion
     };
 
@@ -249,6 +251,10 @@ export class SaleService {
               nro_comprobante: `REM-${saleId}`,
               total_real_ars: diferencial_neto,
               cotizacion_dolar_usada: safeCotizacion,
+              mostrar_monto_usd:
+                typeof mostrar_monto_usd === 'boolean'
+                  ? mostrar_monto_usd
+                  : (sale as any).mostrar_monto_usd !== false,
               monto_facturado_ars: 0,
               monto_no_facturado_ars: diferencial_neto,
               porcentaje_split: 0,
@@ -339,9 +345,15 @@ export class SaleService {
     percepciones_iibb_ars?: number;
     percepciones_iva_ars?: number;
     monto_interno?: number; // Monto explícito a cobrar en negro (descontado del neto)
+    cotizacion_dolar_manual?: number; // Dólar manual opcional en lugar del dólar del día
+    mostrar_monto_usd?: boolean; // Mostrar leyenda "Monto en USD de factura" en el PDF
   }) {
-    const { items, tipo_comprobante, fecha_vto_pago, monto_interno } = data;
-    const cotizacion = await CurrencyService.getDolarOficial();
+    const { items, tipo_comprobante, fecha_vto_pago, monto_interno, cotizacion_dolar_manual, mostrar_monto_usd } = data;
+    const manualRate = Number(cotizacion_dolar_manual);
+    const cotizacion =
+      Number.isFinite(manualRate) && manualRate > 0
+        ? manualRate
+        : await CurrencyService.getDolarOficial();
     
     let client;
     if (data.client_id) {
@@ -420,6 +432,7 @@ export class SaleService {
         client_id,
         total_real_ars,
         cotizacion_dolar_usada: cotizacion,
+        mostrar_monto_usd: mostrar_monto_usd !== false,
         monto_facturado_ars,
         monto_no_facturado_ars,
         porcentaje_split,
@@ -449,7 +462,8 @@ export class SaleService {
         cotizacion,
         Number(data.percepciones_iibb_ars || 0),
         Number(data.percepciones_iva_ars || 0),
-        monto_interno
+        monto_interno,
+        mostrar_monto_usd !== false
       );
       return billedSale;
     } catch (billingError: any) {
@@ -571,6 +585,43 @@ export class SaleService {
       });
 
       return updatedSale;
+    }, { maxWait: 10000, timeout: 30000 });
+  }
+
+  /**
+   * Anula un comprobante REM (no fiscal) revirtiendo el saldo interno del cliente.
+   */
+  static async annulRemito(saleId: number) {
+    const sale = await prisma.sale.findUnique({
+      where: { id: saleId },
+      include: { client: true, items: true }
+    });
+
+    if (!sale) throw new AppError('Comprobante REM no encontrado', 404);
+    if (sale.tipo_comprobante !== 'Remito' || sale.cae) {
+      throw new AppError('Las facturas oficiales deben anularse mediante Nota de Crédito ARCA', 400);
+    }
+    if (sale.estado_factura === 'ANULADA') {
+      throw new AppError('El comprobante REM ya se encuentra anulado', 400);
+    }
+
+    return await prisma.$transaction(async (tx) => {
+      const currentClient = await tx.client.findUnique({ where: { id: sale.client_id } });
+      if (currentClient) {
+        await tx.client.update({
+          where: { id: sale.client_id },
+          data: {
+            saldo_interno: { increment: Number(sale.total_real_ars) },
+            saldo_deuda: { increment: Number(sale.total_real_ars) }
+          }
+        });
+      }
+
+      return await tx.sale.update({
+        where: { id: saleId },
+        data: { estado_factura: 'ANULADA' },
+        include: { client: true, items: true }
+      });
     }, { maxWait: 10000, timeout: 30000 });
   }
 

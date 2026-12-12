@@ -13,6 +13,8 @@ interface SalesTableProps {
   sales: any[];
   isLoading: boolean;
   onSelectSale: (sale: any) => void;
+  emptyTitle?: string;
+  emptySubtitle?: string;
 }
 
 const formatPesos = (val: number) =>
@@ -22,13 +24,20 @@ export const SalesTable = ({
   sales,
   isLoading,
   onSelectSale,
+  emptyTitle = 'No se encontraron facturas',
+  emptySubtitle = 'Probá cambiando el filtro o creá una nueva desde el botón azul «+ Nueva Factura» de arriba.',
 }: SalesTableProps) => {
   const getTipoBadge = (tipo: string = '', isAnulada: boolean) => {
     if (isAnulada) return 'bg-red-50 text-red-800 border-red-200';
     if (tipo.includes('Factura A')) return 'bg-blue-50 text-blue-800 border-blue-200';
     if (tipo.includes('Factura B')) return 'bg-slate-100 text-slate-800 border-slate-300';
-    if (tipo.includes('Remito')) return 'bg-purple-50 text-purple-800 border-purple-200';
+    if (tipo.includes('Remito')) return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     return 'bg-slate-50 text-slate-700 border-slate-200';
+  };
+
+  const getTipoLabel = (tipo: string = '') => {
+    if (tipo === 'Remito') return 'Presupuesto';
+    return tipo || 'Comprobante';
   };
 
   if (isLoading) {
@@ -44,10 +53,8 @@ export const SalesTable = ({
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-14 text-center shadow-xs space-y-2">
         <AlertCircle size={38} className="text-slate-400 mx-auto" />
-        <p className="text-lg font-extrabold text-slate-800">No se encontraron comprobantes</p>
-        <p className="text-sm text-slate-600">
-          Probá cambiando el filtro de búsqueda o creá una nueva factura.
-        </p>
+        <p className="text-lg font-extrabold text-slate-800">{emptyTitle}</p>
+        <p className="text-sm text-slate-600">{emptySubtitle}</p>
       </div>
     );
   }
@@ -83,7 +90,7 @@ export const SalesTable = ({
                   <td className="py-4 px-6">
                     <div className="flex items-center gap-2">
                       <span className={`px-2.5 py-0.5 border text-xs font-extrabold rounded-md ${getTipoBadge(sale.tipo_comprobante, isAnulada)}`}>
-                        {sale.tipo_comprobante || 'Comprobante'}
+                        {getTipoLabel(sale.tipo_comprobante)}
                       </span>
                       <span className="font-mono font-black text-slate-900 text-sm">
                         {sale.nro_comprobante ? `N° ${sale.nro_comprobante}` : `#${String(sale.id).padStart(5, '0')}`}
@@ -116,10 +123,10 @@ export const SalesTable = ({
                       </span>
                     ) : isAutorizada ? (
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                        <CheckCircle2 size={14} /> Autorizada
+                        <CheckCircle2 size={14} /> Emitida
                       </span>
                     ) : isRemitoEmitido ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-purple-100 text-purple-800 text-xs font-extrabold">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-100 text-emerald-800 text-xs font-extrabold">
                         <CheckCircle2 size={14} /> Emitido
                       </span>
                     ) : (
@@ -184,7 +191,7 @@ export const SalesTable = ({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`px-2.5 py-0.5 border text-xs font-extrabold rounded-md ${getTipoBadge(sale.tipo_comprobante, isAnulada)}`}>
-                      {sale.tipo_comprobante || 'Comprobante'}
+                      {getTipoLabel(sale.tipo_comprobante)}
                     </span>
                     <span className="font-mono font-black text-slate-900 text-sm">
                       {sale.nro_comprobante ? `N° ${sale.nro_comprobante}` : `#${String(sale.id).padStart(5, '0')}`}
@@ -209,10 +216,10 @@ export const SalesTable = ({
                       </span>
                     ) : isAutorizada ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                        Autorizada
+                        Emitida
                       </span>
                     ) : isRemitoEmitido ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-xs font-extrabold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-extrabold">
                         Emitido
                       </span>
                     ) : (

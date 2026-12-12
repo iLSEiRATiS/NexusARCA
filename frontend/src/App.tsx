@@ -9,7 +9,6 @@ const ClientsPage = lazy(() => import('./pages/ClientsPage'));
 const NewSalePage = lazy(() => import('./pages/NewSalePage'));
 const SalesPage = lazy(() => import('./pages/SalesPage'));
 const QuotationsPage = lazy(() => import('./pages/QuotationsPage'));
-const NewQuotationPage = lazy(() => import('./pages/NewQuotationPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 import { 
@@ -172,7 +171,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         {/* Desktop Nav Links */}
         <div className="hidden lg:flex items-center gap-1">
           <NavLink to="/" icon={<LayoutDashboard size={15} />}>Inicio</NavLink>
-          <NavLink to="/facturacion" icon={<FileText size={15} />}>Facturas</NavLink>
+          <NavLink to="/facturacion" icon={<FileText size={15} />}>Facturas ARCA</NavLink>
           <NavLink to="/cotizaciones" icon={<Calculator size={15} />}>Presupuestos</NavLink>
           <NavLink to="/clientes" icon={<Users size={15} />}>Clientes</NavLink>
           <NavLink to="/configuracion" icon={<Settings size={15} />}>Config</NavLink>
@@ -254,7 +253,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
             Nueva Factura
           </Link>
           <NavLink to="/" icon={<LayoutDashboard size={16} />} onClick={() => setIsMenuOpen(false)}>Inicio</NavLink>
-          <NavLink to="/facturacion" icon={<FileText size={16} />} onClick={() => setIsMenuOpen(false)}>Facturas</NavLink>
+          <NavLink to="/facturacion" icon={<FileText size={16} />} onClick={() => setIsMenuOpen(false)}>Facturas ARCA</NavLink>
           <NavLink to="/cotizaciones" icon={<Calculator size={16} />} onClick={() => setIsMenuOpen(false)}>Presupuestos</NavLink>
           <NavLink to="/clientes" icon={<Users size={16} />} onClick={() => setIsMenuOpen(false)}>Clientes</NavLink>
           <NavLink to="/configuracion" icon={<Settings size={16} />} onClick={() => setIsMenuOpen(false)}>Configuración</NavLink>
@@ -315,7 +314,7 @@ function App() {
                 <Route path="/facturacion" element={<ProtectedRoute><SalesPage /></ProtectedRoute>} />
                 <Route path="/facturacion/nueva" element={<ProtectedRoute><NewSalePage /></ProtectedRoute>} />
                 <Route path="/cotizaciones" element={<ProtectedRoute><QuotationsPage /></ProtectedRoute>} />
-                <Route path="/cotizaciones/nueva" element={<ProtectedRoute><NewQuotationPage /></ProtectedRoute>} />
+                <Route path="/cotizaciones/nueva" element={<Navigate to="/facturacion/nueva" replace />} />
                 <Route path="/configuracion" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

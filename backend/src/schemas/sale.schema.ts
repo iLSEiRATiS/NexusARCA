@@ -17,6 +17,8 @@ export const createSaleSchema = z.object({
     fecha_vto_pago: z.string().optional(),
     percepciones_iibb_ars: z.number().nonnegative().optional(),
     percepciones_iva_ars: z.number().nonnegative().optional(),
+    cotizacion_dolar_manual: z.number().positive().optional(),
+    mostrar_monto_usd: z.boolean().optional(),
   }).passthrough().refine(data => data.client_id || data.cuit, {
     message: "Debe proporcionar client_id o cuit"
   })

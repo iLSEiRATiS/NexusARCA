@@ -21,17 +21,17 @@ export class QuotationService {
 
       for (const item of items) {
         const precioUnitarioArs = item.precio_unitario_usd * cotizacion;
+        // Presupuestos trabajan por fuera de ARCA (como REM): sin IVA ni retenciones
         const subtotal_item = precioUnitarioArs * item.cantidad;
-        const iva_item = subtotal_item * (item.iva_tasa / 100);
         
-        total_real_ars += (subtotal_item + iva_item);
+        total_real_ars += subtotal_item;
 
         quotationItemsData.push({
           descripcion: item.descripcion,
           cantidad: item.cantidad,
           precio_unitario_ars: precioUnitarioArs, 
           precio_unitario_usd: item.precio_unitario_usd,
-          iva_tasa: item.iva_tasa
+          iva_tasa: 0
         });
       }
 
@@ -118,13 +118,14 @@ export class QuotationService {
     if (!quotation) throw new AppError('Cotización no encontrada', 404);
     if (quotation.estado === 'CONVERTIDO') throw new AppError('La cotización ya ha sido convertida en venta', 400);
 
+    const isRemito = data.tipo_comprobante === 'Remito';
     const sale = await SaleService.create({
       client_id: quotation.client_id,
       items: quotation.items.map(item => ({
         descripcion: item.descripcion,
         cantidad: Number(item.cantidad),
         precio_unitario_usd: Number(item.precio_unitario_usd),
-        iva_tasa: Number(item.iva_tasa)
+        iva_tasa: isRemito ? 0 : (Number(item.iva_tasa) > 0 ? Number(item.iva_tasa) : 21)
       })),
       tipo_comprobante: data.tipo_comprobante,
       monto_interno: 0

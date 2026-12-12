@@ -18,9 +18,12 @@ import { usePrivacy } from '../../context/PrivacyContext';
 interface SaleDetailViewProps {
   sale: any;
   onClose: () => void;
-  onProcess: (sale: any) => void;
-  onRequestCreditNote: (sale: any) => void;
+  onProcess?: (sale: any) => void;
+  onRequestCreditNote?: (sale: any) => void;
   isCreditNotePending?: boolean;
+  onRequestAnnulRemito?: (sale: any) => void;
+  isAnnulRemitoPending?: boolean;
+  backLabel?: string;
 }
 
 const formatPesos = (val: number) =>
@@ -32,15 +35,23 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
   onProcess,
   onRequestCreditNote,
   isCreditNotePending = false,
+  onRequestAnnulRemito,
+  isAnnulRemitoPending = false,
+  backLabel,
 }) => {
   const { isManagementUnlocked } = usePrivacy();
+  const isRemito = sale.tipo_comprobante === 'Remito';
   const isAnulada = sale.estado_factura === 'ANULADA';
   const isAutorizada = Boolean(sale.cae);
   const isRemitoEmitido =
-    !isAnulada && !isAutorizada && sale.tipo_comprobante === 'Remito' && sale.estado_factura === 'FACTURADO';
-  const canProcess = sale.estado_factura === 'PENDIENTE' && !isAutorizada && !isAnulada;
+    !isAnulada && !isAutorizada && isRemito && sale.estado_factura === 'FACTURADO';
+  const canProcess = Boolean(onProcess) && sale.estado_factura === 'PENDIENTE' && !isAutorizada && !isAnulada;
   const canAnnul =
-    isAutorizada && ['Factura A', 'Factura B'].includes(sale.tipo_comprobante) && !isAnulada;
+    Boolean(onRequestCreditNote) &&
+    isAutorizada &&
+    ['Factura A', 'Factura B'].includes(sale.tipo_comprobante) &&
+    !isAnulada;
+  const canAnnulRemito = Boolean(onRequestAnnulRemito) && isRemito && !isAutorizada && !isAnulada;
 
   const subtotalArs = Number(sale.subtotal_ars || 0);
   const ivaArs = Number(sale.iva_ars || 0);
@@ -50,9 +61,13 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
   const totalArs = Number(sale.total_real_ars || 0);
   const cotizacion = Number(sale.cotizacion_dolar_usada || 0);
 
-  const comprobanteTitle = sale.nro_comprobante
-    ? `${sale.tipo_comprobante || 'Comprobante'} N° ${sale.nro_comprobante}`
-    : `${sale.tipo_comprobante || 'Comprobante'} #${String(sale.id).padStart(5, '0')}`;
+  const comprobanteTitle = isRemito
+    ? `Presupuesto ${sale.nro_comprobante || `REM-${String(sale.id).padStart(5, '0')}`}`
+    : sale.nro_comprobante
+      ? `${sale.tipo_comprobante || 'Comprobante'} N° ${sale.nro_comprobante}`
+      : `${sale.tipo_comprobante || 'Comprobante'} #${String(sale.id).padStart(5, '0')}`;
+
+  const effectiveBackLabel = backLabel || (isRemito ? 'Volver a Presupuestos (REM)' : 'Volver a Facturas ARCA');
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -66,7 +81,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
               className="inline-flex items-center gap-1.5 text-sm font-bold text-blue-300 hover:text-white transition-colors cursor-pointer mb-1"
             >
               <ArrowLeft size={16} />
-              Volver al listado de facturas
+              {effectiveBackLabel}
             </button>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -83,8 +98,8 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
                   <CheckCircle2 size={14} /> Autorizada ARCA
                 </span>
               ) : isRemitoEmitido ? (
-                <span className="px-3 py-1 rounded-md bg-purple-600 text-white text-xs font-extrabold inline-flex items-center gap-1">
-                  <CheckCircle2 size={14} /> Remito Emitido
+                <span className="px-3 py-1 rounded-md bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1">
+                  <CheckCircle2 size={14} /> REM Emitido
                 </span>
               ) : (
                 <span className="px-3 py-1 rounded-md bg-amber-500 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1">
@@ -110,7 +125,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
               className="flex-1 md:flex-none bg-blue-600 hover:bg-blue-700 text-white px-5 py-3.5 rounded-lg font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer"
             >
               <FileDown size={18} />
-              Descargar {isAutorizada ? 'Factura PDF' : 'Comprobante PDF'}
+              Descargar {isAutorizada ? 'Factura PDF' : isRemito ? 'Presupuesto REM PDF' : 'Comprobante PDF'}
             </button>
 
             {isAnulada && sale.cae_nota_credito && (
@@ -134,11 +149,16 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
             <XCircle size={24} className="text-red-600 shrink-0 mt-0.5" />
             <div>
               <p className="text-base font-black text-red-900">
-                Esta factura fue anulada con Nota de Crédito
+                {isRemito
+                  ? 'Este comprobante REM fue anulado'
+                  : 'Esta factura fue anulada con Nota de Crédito'}
               </p>
               <p className="text-sm text-red-800 mt-0.5">
-                {sale.nro_comprobante_nc ? `Nota de Crédito N° ${sale.nro_comprobante_nc}` : 'Nota de Crédito emitida'}
-                {sale.cae_nota_credito ? ` · CAE NC: ${sale.cae_nota_credito}` : ''}
+                {isRemito
+                  ? 'El importe fue descontado del saldo interno del cliente.'
+                  : `${sale.nro_comprobante_nc ? `Nota de Crédito N° ${sale.nro_comprobante_nc}` : 'Nota de Crédito emitida'}${
+                      sale.cae_nota_credito ? ` · CAE NC: ${sale.cae_nota_credito}` : ''
+                    }`}
               </p>
             </div>
           </div>
@@ -163,7 +183,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onProcess(sale)}
+            onClick={() => onProcess?.(sale)}
             className="bg-slate-900 hover:bg-blue-600 text-white px-5 py-3 rounded-lg font-extrabold text-sm flex items-center gap-2 shrink-0 transition-colors cursor-pointer"
           >
             <FileText size={18} />
@@ -222,24 +242,38 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
             </div>
             <div>
               <span className="text-slate-600 block text-xs font-bold">Tipo de comprobante</span>
-              <span className="font-extrabold text-slate-900">{sale.tipo_comprobante || 'Comprobante'}</span>
-            </div>
-            <div>
-              <span className="text-slate-600 block text-xs font-bold">CAE ARCA</span>
-              <span className="font-mono font-extrabold text-slate-900">
-                {sale.cae || 'Sin CAE (No fiscal)'}
+              <span className="font-extrabold text-slate-900">
+                {isRemito ? 'Presupuesto (REM sin IVA)' : sale.tipo_comprobante || 'Comprobante'}
               </span>
             </div>
-            <div>
-              <span className="text-slate-600 block text-xs font-bold">Vencimiento CAE</span>
-              <span className="font-mono font-bold text-slate-900">
-                {formatCalendarDate(sale.vto_cae)}
-              </span>
-            </div>
+            {!isRemito && (
+              <>
+                <div>
+                  <span className="text-slate-600 block text-xs font-bold">CAE ARCA</span>
+                  <span className="font-mono font-extrabold text-slate-900">
+                    {sale.cae || 'Sin CAE'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-600 block text-xs font-bold">Vencimiento CAE</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatCalendarDate(sale.vto_cae)}
+                  </span>
+                </div>
+              </>
+            )}
             {cotizacion > 0 && (
               <div>
-                <span className="text-slate-600 block text-xs font-bold">Dólar BNA usado</span>
+                <span className="text-slate-600 block text-xs font-bold">Cotización USD aplicada</span>
                 <span className="font-mono font-bold text-slate-900">{formatPesos(cotizacion)}</span>
+              </div>
+            )}
+            {cotizacion > 0 && sale.mostrar_monto_usd !== false && (
+              <div>
+                <span className="text-slate-600 block text-xs font-bold">Equivalente en USD</span>
+                <span className="font-mono font-extrabold text-blue-700">
+                  U$D {(totalArs / cotizacion).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
               </div>
             )}
             {sale.fecha_vto_pago && (
@@ -270,7 +304,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
                 <th className="py-3 px-5">Producto / Descripción</th>
                 <th className="py-3 px-3 text-center">Kilos</th>
                 <th className="py-3 px-3 text-right">Precio Unit. (ARS)</th>
-                <th className="py-3 px-3 text-center">IVA</th>
+                {!isRemito && <th className="py-3 px-3 text-center">IVA</th>}
                 <th className="py-3 px-5 text-right">Subtotal (ARS)</th>
               </tr>
             </thead>
@@ -290,9 +324,11 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
                     <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-800">
                       {formatPesos(unitArs)}
                     </td>
-                    <td className="py-3.5 px-3 text-center font-bold text-slate-700">
-                      {Number(item.iva_tasa ?? 0)}%
-                    </td>
+                    {!isRemito && (
+                      <td className="py-3.5 px-3 text-center font-bold text-slate-700">
+                        {Number(item.iva_tasa ?? 0)}%
+                      </td>
+                    )}
                     <td className="py-3.5 px-5 text-right font-mono font-extrabold text-slate-900">
                       {formatPesos(subArs)}
                     </td>
@@ -321,7 +357,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onRequestCreditNote(sale)}
+            onClick={() => onRequestCreditNote?.(sale)}
             disabled={isCreditNotePending}
             className="bg-white hover:bg-red-600 text-red-700 hover:text-white border-2 border-red-300 hover:border-red-600 px-5 py-3 rounded-lg font-extrabold text-sm flex items-center gap-2 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
           >
@@ -334,6 +370,42 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
               <>
                 <XCircle size={16} />
                 Anular con Nota de Crédito
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Zona segura de anulación de Presupuesto REM */}
+      {canAnnulRemito && (
+        <div className="bg-red-50/70 border border-red-200 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={22} className="text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-base font-extrabold text-red-900">
+                ¿Necesitás anular este Presupuesto (REM)?
+              </p>
+              <p className="text-sm text-red-800 mt-0.5">
+                Se marcará como anulado y se descontará del saldo interno del cliente.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onRequestAnnulRemito?.(sale)}
+            disabled={isAnnulRemitoPending}
+            className="bg-white hover:bg-red-600 text-red-700 hover:text-white border-2 border-red-300 hover:border-red-600 px-5 py-3 rounded-lg font-extrabold text-sm flex items-center gap-2 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+          >
+            {isAnnulRemitoPending ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Anulando REM...
+              </>
+            ) : (
+              <>
+                <XCircle size={16} />
+                Anular Presupuesto REM
               </>
             )}
           </button>

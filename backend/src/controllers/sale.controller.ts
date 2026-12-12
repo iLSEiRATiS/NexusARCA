@@ -6,7 +6,16 @@ import { AppError } from '../utils/AppError';
 export class SaleController {
   static billSale = asyncHandler(async (req: Request, res: Response) => {
     const { id } = req.params;
-    const { mode, impactBalance, customPrices, cotizacion_usada, percepciones_iibb_ars, percepciones_iva_ars, monto_interno } = req.body; 
+    const {
+      mode,
+      impactBalance,
+      customPrices,
+      cotizacion_usada,
+      percepciones_iibb_ars,
+      percepciones_iva_ars,
+      monto_interno,
+      mostrar_monto_usd,
+    } = req.body;
     
     const parsedCotizacion =
       cotizacion_usada !== undefined && cotizacion_usada !== null && cotizacion_usada !== ''
@@ -21,7 +30,8 @@ export class SaleController {
       parsedCotizacion,
       Number(percepciones_iibb_ars || 0),
       Number(percepciones_iva_ars || 0),
-      monto_interno !== undefined ? Number(monto_interno) : undefined
+      monto_interno !== undefined ? Number(monto_interno) : undefined,
+      typeof mostrar_monto_usd === 'boolean' ? mostrar_monto_usd : undefined
     );
     res.json(sale);
   });
@@ -29,6 +39,12 @@ export class SaleController {
   static creditNote = asyncHandler(async (req: Request, res: Response) => {
     const { id } = req.params;
     const sale = await SaleService.processCreditNote(Number(id));
+    res.json(sale);
+  });
+
+  static annulRemito = asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.params;
+    const sale = await SaleService.annulRemito(Number(id));
     res.json(sale);
   });
 
