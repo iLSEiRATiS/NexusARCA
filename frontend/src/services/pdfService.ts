@@ -3,7 +3,12 @@ import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import { toast } from 'sonner';
 import api from './api';
-import { getLocalDateString, formatArgDateTime, formatCalendarDate } from '../utils/format';
+import {
+  getLocalDateString,
+  formatArgDateTime,
+  formatCalendarDate,
+  formatPresupuestoCode,
+} from '../utils/format';
 
 // ─── TIPOS ───────────────────────────────────────────────────────────────────
 interface EmisorConfig {
@@ -96,163 +101,223 @@ async function generateAfipQR(sale: any, emisor: EmisorConfig, cbteNumeroOverrid
   return await QRCode.toDataURL(url, { width: 128, margin: 1 });
 }
 
-// ─── PDF DE PROFORMA (VENTAS NO FISCALES) ───────────────────────────────────
+// ─── PDF DE PRESUPUESTO (OPERACIONES NO FISCALES — CENTRADO CON MARGEN DE CARPETA) ───
 const generateProformaPDF = (sale: any) => {
+  // Hoja A4 exacta: 210 mm x 297 mm
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pW = doc.internal.pageSize.width;
-  const pH = doc.internal.pageSize.height;
+  const pW = doc.internal.pageSize.width; // 210 mm
+  const pH = doc.internal.pageSize.height; // 297 mm
 
-  // Borde exterior
-  doc.setDrawColor(160);
-  doc.setLineWidth(0.5);
-  doc.rect(5, 5, pW - 10, pH - 10);
+  // Margen lateral simétrico de 24 mm a cada lado (contenido centrado de 162 mm: x=24 a x=186).
+  // Esto deja una zona libre de 2,4 cm a la izquierda para perforar y abrochar en carpeta con ganchos
+  // sin tocar jamás los bordes ni agujerear los datos del cliente, y mantiene el documento centrado.
+  const mX = 24;
+  const cW = pW - mX * 2; // 162 mm
+  const rightX = pW - mX; // 186 mm
 
-  // Header verde Mascolo
-  doc.setFillColor(44, 85, 23);
-  doc.rect(10, 10, pW - 20, 30, 'F');
+  const nroPresupuesto = formatPresupuestoCode(sale.nro_comprobante, sale.id);
+  const fechaStr = new Date(sale.fecha || sale.createdAt).toLocaleDateString('es-AR');
 
-  doc.setFontSize(16);
+  const drawPresupuestoHeader = () => {
+    // Encabezado verde institucional centrado
+    doc.setFillColor(44, 85, 23);
+    doc.rect(mX, 16, cW, 28, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16.5);
+    doc.text('MÁSCOLO QUÍMICOS', mX + 6, 28);
+
+    doc.setFontSize(10.5);
+    doc.text('PRESUPUESTO', mX + 6, 37);
+
+    doc.setFontSize(10.5);
+    doc.text(`PRESUPUESTO N°: ${nroPresupuesto}`, rightX - 6, 27.5, { align: 'right' });
+    doc.setFontSize(9.5);
+    doc.text(`FECHA: ${fechaStr}`, rightX - 6, 36.5, { align: 'right' });
+  };
+
+  drawPresupuestoHeader();
+
+  // Caja de Datos del Cliente (todo en MAYÚSCULAS y letra grande)
+  const rawRazonSocial =
+    sale.client?.razon_social === 'CONSUMIDOR (CREADO AUT.)'
+      ? 'CONSUMIDOR FINAL'
+      : sale.client?.razon_social || 'CONSUMIDOR FINAL';
+  const razonSocialUpper = String(rawRazonSocial).toUpperCase();
+  const cuitUpper = String(sale.client?.cuit || 'S/D').toUpperCase();
+  const domicilioUpper = String(sale.client?.direccion || 'NO ESPECIFICADO').toUpperCase();
+
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
-  doc.text('Máscolo Químicos', 15, 23);
+  doc.setFontSize(9.5);
+  const domLines = doc.splitTextToSize(`DOMICILIO: ${domicilioUpper}`, cW - 10);
+  const rsLines = doc.splitTextToSize(`RAZÓN SOCIAL: ${razonSocialUpper}`, cW - 10);
 
+  const rY = 49;
+  const clientBoxH = Math.max(28, 15 + rsLines.slice(0, 2).length * 5 + domLines.slice(0, 2).length * 4.6);
+
+  doc.setDrawColor(160, 160, 160);
+  doc.setLineWidth(0.35);
+  doc.rect(mX, rY, cW, clientBoxH);
+
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text('REMITO DE ENTREGA', 15, 31);
+  doc.setTextColor(44, 85, 23);
+  doc.text('DATOS DEL CLIENTE', mX + 5, rY + 6);
 
-  const nroRemito = sale.nro_comprobante ? String(sale.nro_comprobante) : `REM-${String(sale.id).padStart(5, '0')}`;
-  doc.setFontSize(9);
+  let cY = rY + 12.5;
   doc.setFont('helvetica', 'bold');
-  doc.text(`N° Remito: ${nroRemito}`, pW - 15, 22, { align: 'right' });
+  doc.setFontSize(11);
+  doc.setTextColor(15, 15, 15);
+  rsLines.slice(0, 2).forEach((line: string) => {
+    doc.text(line, mX + 5, cY);
+    cY += 5;
+  });
+
+  doc.setFontSize(9.5);
+  doc.setTextColor(35, 35, 35);
+  doc.text(`CUIT / DNI: ${cuitUpper}`, mX + 5, cY + 0.5);
+  cY += 5.2;
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.text(`Fecha: ${new Date(sale.fecha || sale.createdAt).toLocaleDateString('es-AR')}`, pW - 15, 28, { align: 'right' });
+  doc.setFontSize(9.5);
+  domLines.slice(0, 2).forEach((line: string) => {
+    doc.text(line, mX + 5, cY);
+    cY += 4.6;
+  });
 
-
-  // Client Box
-  const rY = 47;
-  doc.setDrawColor(200);
-  doc.setLineWidth(0.2);
-  doc.rect(10, rY, pW - 20, 22);
-
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(30, 30, 30);
-  doc.text('DATOS DEL RECEPTOR', 13, rY + 6);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(60, 60, 60);
-
-  const razonSocial = sale.client?.razon_social === 'CONSUMIDOR (CREADO AUT.)' 
-    ? 'Consumidor Final' 
-    : (sale.client?.razon_social || 'S/D');
-
-  doc.text(`Cliente: ${razonSocial}`, 13, rY + 12);
-  doc.text(`CUIT/DNI: ${sale.client?.cuit || 'S/D'}`, 13, rY + 17);
-  doc.text(`Domicilio: ${sale.client?.direccion || 'No especificado'}`, 75, rY + 12);
-
-  // Items Table
-  const tableRows = sale.items.map((item: any) => {
-    const cantKg = Number(item.cantidad);
+  // Tabla de Artículos (TODO EN MAYÚSCULAS y letra grande 10pt)
+  const tableRows = (sale.items || []).map((item: any) => {
+    const cantKg = Number(item.cantidad || 0);
     const precioUnitArs = Number(item.precio_unitario_ars || 0);
     const ivaRate = Number(item.iva_tasa || 0);
-    
-    // Para presupuestos/interno, el precio unitario incluye el recargo del IVA internamente
-    // para que el total final coincida, pero sin mencionarlo.
-    const precioUnitFinal = precioUnitArs * (1 + (ivaRate / 100));
+
+    const precioUnitFinal = precioUnitArs * (1 + ivaRate / 100);
     const subtotalFinal = precioUnitFinal * cantKg;
 
     return [
-      item.descripcion || 'Ítem',
-      `${cantKg.toFixed(2)} KG`,
-      `$${precioUnitFinal.toFixed(2)}`,
-      `$${subtotalFinal.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
+      String(item.descripcion || 'ARTÍCULO').toUpperCase(),
+      `${fmtArs(cantKg)} KG`,
+      `$${fmtArs(precioUnitFinal)}`,
+      `$${fmtArs(subtotalFinal)}`,
     ];
   });
 
   autoTable(doc, {
-    startY: rY + 28,
-    head: [['DESCRIPCIÓN', 'CANT (KG)', 'P.UNIT', 'SUBTOTAL']],
+    startY: rY + clientBoxH + 6,
+    head: [['PRODUCTO / DESCRIPCIÓN', 'CANT. (KG)', 'PRECIO UNIT.', 'SUBTOTAL']],
     body: tableRows,
-    headStyles: { fillColor: [44, 85, 23], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'center' },
-    columnStyles: {
-      0: { halign: 'left', cellWidth: 90 },
-      1: { halign: 'center', cellWidth: 25 },
-      2: { halign: 'right', cellWidth: 35 },
-      3: { halign: 'right', cellWidth: 40 },
+    headStyles: {
+      fillColor: [44, 85, 23],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 9.5,
+      halign: 'center',
+      cellPadding: 3,
     },
-    alternateRowStyles: { fillColor: [248, 248, 248] },
-    margin: { left: 10, right: 10 },
-    styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2.5 },
+    columnStyles: {
+      0: { halign: 'left', cellWidth: 76, fontStyle: 'bold' },
+      1: { halign: 'right', cellWidth: 26 },
+      2: { halign: 'right', cellWidth: 28 },
+      3: { halign: 'right', cellWidth: 32, fontStyle: 'bold' },
+    },
+    alternateRowStyles: { fillColor: [246, 248, 246] },
+    margin: { left: mX, right: mX, bottom: 30 },
+    styles: {
+      font: 'helvetica',
+      fontSize: 10,
+      cellPadding: 3.2,
+      textColor: [20, 20, 20],
+      lineColor: [215, 215, 215],
+      lineWidth: 0.15,
+    },
+    didDrawPage: (data) => {
+      if (data.pageNumber > 1) {
+        drawPresupuestoHeader();
+      }
+    },
   });
 
-  const finalY = (doc as any).lastAutoTable?.finalY || 140;
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  const footerY = pH - 22; // 275 mm
 
-  // Totals
-  const percepciones = Number(sale.percepciones_iibb_ars || 0) + Number(sale.percepciones_iva_ars || 0);
+  const percepciones =
+    Number(sale.percepciones_iibb_ars || 0) + Number(sale.percepciones_iva_ars || 0);
   const total = Number(sale.total_real_ars || 0);
   const cotizacion = Number(sale.cotizacion_dolar_usada || 1);
 
-  const totalsX = pW - 10;
-  const totalsStartY = finalY + 6;
-
-  doc.setDrawColor(200);
-  doc.setLineWidth(0.2);
-  doc.rect(pW - 80, totalsStartY - 4, 70, percepciones > 0 ? 30 : 22);
-
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(60, 60, 60);
-  
-  let currentY = totalsStartY + 4;
-
-  if (percepciones > 0) {
-    doc.text('TRIBUTOS/PERC:', totalsX - 68, currentY);
-    doc.text(`$${percepciones.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, currentY, { align: 'right' });
-    currentY += 8;
+  const totalsBoxH = percepciones > 0 ? 30 : 22;
+  if (finalY + totalsBoxH + 12 > footerY) {
+    doc.addPage();
+    drawPresupuestoHeader();
+    finalY = 50;
   }
 
-  doc.setDrawColor(180);
-  doc.line(pW - 80, currentY, pW - 10, currentY);
+  const totalsStartY = finalY + 7;
+  const totalsBoxW = 78;
+  const totalsBoxX = rightX - totalsBoxW;
 
-  doc.setFontSize(11);
+  doc.setDrawColor(44, 85, 23);
+  doc.setLineWidth(0.4);
+  doc.rect(totalsBoxX, totalsStartY, totalsBoxW, totalsBoxH);
+
+  let currentY = totalsStartY + 7;
+  if (percepciones > 0) {
+    doc.setFontSize(9.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(50, 50, 50);
+    doc.text('OTROS CARGOS:', totalsBoxX + 4, currentY);
+    doc.text(`$${fmtArs(percepciones)}`, rightX - 4, currentY, { align: 'right' });
+    currentY += 5;
+    doc.setDrawColor(190, 190, 190);
+    doc.setLineWidth(0.2);
+    doc.line(totalsBoxX, currentY, rightX, currentY);
+    currentY += 9;
+  } else {
+    currentY = totalsStartY + 14;
+  }
+
+  doc.setFontSize(13);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(20, 20, 20);
-  doc.text('TOTAL:', totalsX - 68, currentY + 8);
-  doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, totalsX, currentY + 8, { align: 'right' });
+  doc.setTextColor(15, 15, 15);
+  doc.text('TOTAL:', totalsBoxX + 4, currentY);
+  doc.setFontSize(13.5);
+  doc.text(`$${fmtArs(total)}`, rightX - 4, currentY, { align: 'right' });
 
   const mostrarMontoUsd = sale.mostrar_monto_usd !== false;
   if (mostrarMontoUsd) {
-    const montoUsdRemito = cotizacion > 0 ? total / cotizacion : 0;
-    doc.setFontSize(7.5);
+    const montoUsdPresupuesto = cotizacion > 0 ? total / cotizacion : 0;
+    doc.setFontSize(9.5);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(60);
-    doc.text(
-      `Monto total en USD: $${montoUsdRemito.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      10,
-      totalsStartY + 2
-    );
+    doc.setTextColor(30, 30, 30);
+    doc.text(`MONTO TOTAL EN USD: $${fmtArs(montoUsdPresupuesto)}`, mX, totalsStartY + 7);
 
-    doc.setFontSize(7);
-    doc.setFont('helvetica', 'italic');
-    doc.setTextColor(130);
+    doc.setFontSize(8.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(80, 80, 80);
+    doc.text(`COTIZACIÓN USD DE REFERENCIA: $${fmtArs(cotizacion)}`, mX, totalsStartY + 13.5);
+  }
+
+  // Pie de página centrado en todas las páginas
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setLineWidth(0.25);
+    doc.setDrawColor(170, 170, 170);
+    doc.line(mX, footerY, rightX, footerY);
+
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(90, 90, 90);
     doc.text(
-      `Cotización USD de referencia: $${cotizacion.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      10,
-      totalsStartY + 7
+      'PRESUPUESTO — DOCUMENTO NO VÁLIDO COMO FACTURA',
+      pW / 2,
+      footerY + 6.5,
+      { align: 'center' }
     );
   }
 
-  // Footer
-  const footerY = pH - 22;
-  doc.setLineWidth(0.2);
-  doc.setDrawColor(180);
-  doc.line(10, footerY, pW - 10, footerY);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(160, 0, 0);
-  doc.text('DOCUMENTO NO VÁLIDO COMO FACTURA', pW / 2, footerY + 8, { align: 'center' });
-  
-  doc.save(`Remito_${nroRemito.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
+  doc.save(`Presupuesto_${nroPresupuesto.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 };
 
 // ─── HELPERS DE FORMATO ESTILO OFICIAL ARCA (COMPROBANTES EN LÍNEA) ──────────
@@ -305,8 +370,10 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
   } = opts;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pW = doc.internal.pageSize.width; // 210mm
+  const pW = doc.internal.pageSize.width; // 210mm (Hoja A4 exacta)
   const centerX = pW / 2; // 105mm
+  const mX = 7; // Margen A4 oficial (7 mm a cada lado = 196 mm de ancho útil)
+  const boxFullW = pW - mX * 2; // 196mm
 
   const isTypeA = cbte.letra === 'A';
   const pvStr = String(emisor.punto_venta || 1).padStart(5, '0');
@@ -325,24 +392,33 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     ? formatCalendarDate(fechaEmision) || new Date(fechaEmision).toLocaleDateString('es-AR')
     : new Date().toLocaleDateString('es-AR');
 
-  const emisorNombre =
+  const emisorNombre = (
     emisor.razon_social && emisor.razon_social !== 'EMISOR SIN CONFIGURAR'
       ? emisor.razon_social
-      : 'MASCOLO OSCAR CARMELO';
+      : 'MASCOLO OSCAR CARMELO'
+  ).toUpperCase();
+  const emisorDomicilio = String(emisor.domicilio_fiscal || '—').toUpperCase();
   const emisorCuitDigits = String(emisor.cuit_emisor || '').replace(/\D/g, '') || '00000000000';
   const emisorIibb = formatCuitDashes(emisorCuitDigits);
-  const emisorCondIva = formatCondicionIvaArca(emisor.condicion_iva_emisor || 'Responsable Inscripto');
+  const emisorCondIva = formatCondicionIvaArca(
+    emisor.condicion_iva_emisor || 'Responsable Inscripto'
+  ).toUpperCase();
 
   const clientCuitDigits = String(sale.client?.cuit || '').replace(/\D/g, '');
-  const clientRazonSocial =
+  const clientRazonSocial = String(
     sale.client?.razon_social === 'CONSUMIDOR (CREADO AUT.)'
-      ? 'Consumidor Final'
-      : sale.client?.razon_social || 'Consumidor Final';
-  const clientCondIva = formatCondicionIvaArca(sale.client?.condicion_iva || 'CONSUMIDOR_FINAL');
-  const clientDomicilio = sale.client?.direccion || '—';
-  const condicionVenta = sale.fecha_vto_pago
-    ? `Cuenta Corriente (Vto: ${formatCalendarDate(sale.fecha_vto_pago)})`
-    : 'Contado';
+      ? 'CONSUMIDOR FINAL'
+      : sale.client?.razon_social || 'CONSUMIDOR FINAL'
+  ).toUpperCase();
+  const clientCondIva = formatCondicionIvaArca(
+    sale.client?.condicion_iva || 'CONSUMIDOR_FINAL'
+  ).toUpperCase();
+  const clientDomicilio = String(sale.client?.direccion || '—').toUpperCase();
+  const condicionVenta = (
+    sale.fecha_vto_pago
+      ? `CUENTA CORRIENTE (VTO: ${formatCalendarDate(sale.fecha_vto_pago)})`
+      : 'CONTADO'
+  ).toUpperCase();
 
   // Función que dibuja el encabezado oficial ARCA en una página dada
   const drawHeader = () => {
@@ -350,136 +426,137 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     doc.setLineWidth(0.35);
 
     // 1. Franja superior: ORIGINAL
-    doc.rect(10, 10, pW - 20, 8);
+    doc.rect(mX, 7, boxFullW, 8);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
+    doc.setFontSize(11.5);
     doc.setTextColor(20, 20, 20);
-    doc.text('ORIGINAL', centerX, 15.4, { align: 'center' });
+    doc.text('ORIGINAL', centerX, 12.5, { align: 'center' });
 
     // 2. Caja principal dividida: Emisor (izq) | Letra/COD | Comprobante (der)
-    doc.rect(10, 18, pW - 20, 46);
+    doc.rect(mX, 15, boxFullW, 47);
 
     // Recuadro central de la letra (A / B / C + COD. XX)
-    const boxW = 16;
-    const boxH = 14.5;
+    const boxW = 16.5;
+    const boxH = 15;
     doc.setFillColor(255, 255, 255);
-    doc.rect(centerX - boxW / 2, 18, boxW, boxH, 'FD');
+    doc.rect(centerX - boxW / 2, 15, boxW, boxH, 'FD');
     // Línea divisoria vertical debajo del recuadro de la letra
-    doc.line(centerX, 18 + boxH, centerX, 64);
+    doc.line(centerX, 15 + boxH, centerX, 62);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(21);
+    doc.setFontSize(22);
     doc.setTextColor(20, 20, 20);
-    doc.text(cbte.letra, centerX, 26.8, { align: 'center' });
+    doc.text(cbte.letra, centerX, 24.2, { align: 'center' });
 
-    doc.setFontSize(6.5);
-    doc.text(`COD. ${String(cbte.numero).padStart(2, '0')}`, centerX, 31, { align: 'center' });
+    doc.setFontSize(6.8);
+    doc.text(`COD. ${String(cbte.numero).padStart(2, '0')}`, centerX, 28.4, { align: 'center' });
 
     // Mitad IZQUIERDA — Emisor
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
+    doc.setFontSize(11);
     doc.setTextColor(20, 20, 20);
-    const titleLines = doc.splitTextToSize(emisorNombre.toUpperCase(), 80);
-    doc.text(titleLines[0] || emisorNombre, 53, 27, { align: 'center' });
+    const titleLines = doc.splitTextToSize(emisorNombre, 84);
+    doc.text(titleLines[0] || emisorNombre, 52, 24.5, { align: 'center' });
 
-    doc.setFontSize(7.8);
+    doc.setFontSize(8.4);
     // Razón Social
     doc.setFont('helvetica', 'bold');
-    doc.text('Razón Social:', 13, 38.5);
+    doc.text('Razón Social:', mX + 3, 35.5);
     doc.setFont('helvetica', 'normal');
-    const rsLines = doc.splitTextToSize(emisorNombre, 62);
-    doc.text(rsLines[0] || '', 34, 38.5);
+    const rsLines = doc.splitTextToSize(emisorNombre, 63);
+    doc.text(rsLines[0] || '', mX + 26, 35.5);
 
     // Domicilio Comercial
     doc.setFont('helvetica', 'bold');
-    doc.text('Domicilio Comercial:', 13, 45.5);
+    doc.text('Domicilio Comercial:', mX + 3, 43);
     doc.setFont('helvetica', 'normal');
-    const domLines = doc.splitTextToSize(emisor.domicilio_fiscal || '—', 52);
-    doc.text(domLines.slice(0, 2), 43, 45.5);
+    const domLines = doc.splitTextToSize(emisorDomicilio, 53);
+    doc.text(domLines.slice(0, 2), mX + 36, 43);
 
     // Condición frente al IVA
     doc.setFont('helvetica', 'bold');
-    doc.text('Condición frente al IVA:', 13, 59.5);
-    doc.text(emisorCondIva, 47.5, 59.5);
+    doc.text('Condición frente al IVA:', mX + 3, 57.5);
+    doc.text(emisorCondIva, mX + 40, 57.5);
 
     // Mitad DERECHA — Datos del Comprobante
-    const rX = centerX + 9; // 114mm
+    const rX = centerX + 9.5; // 114.5mm
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
+    doc.setFontSize(15.5);
     doc.setTextColor(20, 20, 20);
-    doc.text(cbte.descripcion, rX, 28);
+    doc.text(cbte.descripcion, rX, 25.5);
 
-    doc.setFontSize(8.2);
+    doc.setFontSize(8.8);
     doc.setFont('helvetica', 'bold');
-    doc.text('Punto de Venta:', rX, 36);
-    doc.text(pvStr, rX + 25, 36);
-    doc.text('Comp. Nro:', rX + 41, 36);
-    doc.text(compNroStr, rX + 59, 36);
+    doc.text('Punto de Venta:', rX, 34);
+    doc.text(pvStr, rX + 26.5, 34);
+    doc.text('Comp. Nro:', rX + 43, 34);
+    doc.text(compNroStr, rX + 62, 34);
 
-    doc.text('Fecha de Emisión:', rX, 41.5);
-    doc.text(fechaEmisionStr, rX + 29, 41.5);
+    doc.text('Fecha de Emisión:', rX, 39.8);
+    doc.text(fechaEmisionStr, rX + 30.5, 39.8);
 
-    doc.setFontSize(7.8);
-    doc.text('CUIT:', rX, 50);
+    doc.setFontSize(8.4);
+    doc.text('CUIT:', rX, 48);
     doc.setFont('helvetica', 'normal');
-    doc.text(emisorCuitDigits, rX + 10, 50);
-
-    doc.setFont('helvetica', 'bold');
-    doc.text('Ingresos Brutos:', rX, 54.8);
-    doc.setFont('helvetica', 'normal');
-    doc.text(emisorIibb, rX + 25, 54.8);
+    doc.text(emisorCuitDigits, rX + 11, 48);
 
     doc.setFont('helvetica', 'bold');
-    doc.text('Fecha de Inicio de Actividades:', rX, 59.6);
+    doc.text('Ingresos Brutos:', rX, 52.8);
     doc.setFont('helvetica', 'normal');
-    doc.text(emisor.inicio_actividades || '—', rX + 45, 59.6);
+    doc.text(emisorIibb, rX + 27, 52.8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Fecha de Inicio de Actividades:', rX, 57.6);
+    doc.setFont('helvetica', 'normal');
+    doc.text(emisor.inicio_actividades || '—', rX + 48.5, 57.6);
 
     // 3. Caja del Receptor
-    const recY = 65.5;
-    doc.rect(10, recY, pW - 20, 21);
+    const recY = 63.5;
+    doc.rect(mX, recY, boxFullW, 22.5);
 
-    doc.setFontSize(7.8);
+    doc.setFontSize(8.5);
     // Fila 1
     doc.setFont('helvetica', 'bold');
-    doc.text('CUIT:', 13, recY + 5.5);
+    doc.text('CUIT:', mX + 3, recY + 6);
     doc.setFont('helvetica', 'normal');
-    doc.text(clientCuitDigits || '—', 23, recY + 5.5);
+    doc.text(clientCuitDigits || '—', mX + 14, recY + 6);
 
     doc.setFont('helvetica', 'bold');
-    doc.text('Apellido y Nombre / Razón Social:', 72, recY + 5.5);
-    doc.setFont('helvetica', 'normal');
-    const cliNameLines = doc.splitTextToSize(clientRazonSocial, 75);
-    doc.text(cliNameLines[0] || '', 122, recY + 5.5);
+    doc.text('Apellido y Nombre / Razón Social:', 66, recY + 6);
+    doc.setFontSize(9.2);
+    const cliNameLines = doc.splitTextToSize(clientRazonSocial, 80);
+    doc.text(cliNameLines[0] || '', 120.5, recY + 6);
 
     // Fila 2
+    doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text('Condición frente al IVA:', 13, recY + 12);
+    doc.text('Condición frente al IVA:', mX + 3, recY + 13);
     doc.setFont('helvetica', 'normal');
-    doc.text(clientCondIva, 48, recY + 12);
+    doc.text(clientCondIva, mX + 40.5, recY + 13);
 
     doc.setFont('helvetica', 'bold');
-    doc.text('Domicilio Comercial:', 90, recY + 12);
+    doc.text('Domicilio Comercial:', 93, recY + 13);
     doc.setFont('helvetica', 'normal');
-    const cliDomLines = doc.splitTextToSize(clientDomicilio, 75);
-    doc.text(cliDomLines[0] || '', 121, recY + 12);
+    const cliDomLines = doc.splitTextToSize(clientDomicilio, 73);
+    doc.text(cliDomLines[0] || '', 127, recY + 13);
 
     // Fila 3
     doc.setFont('helvetica', 'bold');
-    doc.text('Condición de venta:', 13, recY + 18.2);
+    doc.text('Condición de venta:', mX + 3, recY + 19.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(condicionVenta, 43, recY + 18.2);
+    doc.text(condicionVenta, mX + 35, recY + 19.5);
 
     if (comprobanteAsociadoLabel) {
       doc.setFont('helvetica', 'bold');
-      doc.text('Comp. Asociado:', 90, recY + 18.2);
+      doc.text('Comp. Asociado:', 93, recY + 19.5);
       doc.setFont('helvetica', 'normal');
-      doc.text(comprobanteAsociadoLabel, 116, recY + 18.2);
+      doc.text(comprobanteAsociadoLabel.toUpperCase(), 121, recY + 19.5);
     }
   };
 
   drawHeader();
 
-  // ── 4. TABLA DE ARTÍCULOS ESTILO ARCA ────────────────────────────────────
+  // ── 4. TABLA DE ARTÍCULOS ESTILO ARCA (TODO EN MAYÚSCULAS Y MÁS LEGIBLE) ─
   const ivaBuckets: Record<string, number> = {
     '27': 0,
     '21': 0,
@@ -519,13 +596,14 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     ivaBuckets[rateKey] += ivaImporte;
 
     const ivaLabel = `${ivaRate % 1 === 0 ? ivaRate.toFixed(0) : ivaRate.toFixed(1)}%`;
+    const descripcionUpper = String(item.descripcion || 'ARTÍCULO').toUpperCase();
 
     if (isTypeA) {
       return [
         '',
-        item.descripcion || 'Ítem',
+        descripcionUpper,
         fmtArs(cantKg),
-        'kg',
+        'KG',
         fmtArs(precioUnitNetoArs),
         '0,00',
         fmtArs(subtotalNeto),
@@ -535,12 +613,13 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     }
 
     // Factura B / NC B: precios finales con IVA incluido (RG 1415)
-    const precioUnitFinalB = cantKg > 0 ? subtotalConIva / cantKg : precioUnitNetoArs * (1 + ivaRate / 100);
+    const precioUnitFinalB =
+      cantKg > 0 ? subtotalConIva / cantKg : precioUnitNetoArs * (1 + ivaRate / 100);
     return [
       '',
-      item.descripcion || 'Ítem',
+      descripcionUpper,
       fmtArs(cantKg),
-      'kg',
+      'KG',
       fmtArs(precioUnitFinalB),
       '0,00',
       '0,00',
@@ -551,7 +630,7 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
   if (isTypeA) {
     autoTable(doc, {
       theme: 'plain',
-      startY: 89,
+      startY: 88.5,
       head: [
         [
           'Código',
@@ -570,25 +649,30 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
         fillColor: [204, 204, 204],
         textColor: [20, 20, 20],
         fontStyle: 'bold',
-        fontSize: 6.8,
+        fontSize: 7.4,
         halign: 'center',
         valign: 'middle',
         lineColor: [35, 35, 35],
         lineWidth: 0.25,
       },
       columnStyles: {
-        0: { halign: 'center', cellWidth: 13 },
-        1: { halign: 'left', cellWidth: 55 },
-        2: { halign: 'right', cellWidth: 18 },
-        3: { halign: 'center', cellWidth: 15 },
-        4: { halign: 'right', cellWidth: 21 },
+        0: { halign: 'center', cellWidth: 11 },
+        1: { halign: 'left', cellWidth: 56, fontStyle: 'bold' },
+        2: { halign: 'right', cellWidth: 19 },
+        3: { halign: 'center', cellWidth: 14 },
+        4: { halign: 'right', cellWidth: 23 },
         5: { halign: 'right', cellWidth: 13 },
-        6: { halign: 'right', cellWidth: 21 },
+        6: { halign: 'right', cellWidth: 23 },
         7: { halign: 'center', cellWidth: 13 },
-        8: { halign: 'right', cellWidth: 21 },
+        8: { halign: 'right', cellWidth: 24, fontStyle: 'bold' },
       },
-      margin: { left: 10, right: 10, bottom: 45 },
-      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2, textColor: [25, 25, 25] },
+      margin: { left: mX, right: mX, bottom: 42 },
+      styles: {
+        font: 'helvetica',
+        fontSize: 8.8,
+        cellPadding: { top: 2.3, bottom: 2.3, left: 1.5, right: 1.5 },
+        textColor: [15, 15, 15],
+      },
       didDrawPage: (data) => {
         if (data.pageNumber > 1) {
           drawHeader();
@@ -598,7 +682,7 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
   } else {
     autoTable(doc, {
       theme: 'plain',
-      startY: 89,
+      startY: 88.5,
       head: [
         [
           'Código',
@@ -616,24 +700,29 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
         fillColor: [204, 204, 204],
         textColor: [20, 20, 20],
         fontStyle: 'bold',
-        fontSize: 7,
+        fontSize: 7.6,
         halign: 'center',
         valign: 'middle',
         lineColor: [35, 35, 35],
         lineWidth: 0.25,
       },
       columnStyles: {
-        0: { halign: 'center', cellWidth: 14 },
-        1: { halign: 'left', cellWidth: 68 },
-        2: { halign: 'right', cellWidth: 19 },
-        3: { halign: 'center', cellWidth: 16 },
-        4: { halign: 'right', cellWidth: 23 },
+        0: { halign: 'center', cellWidth: 13 },
+        1: { halign: 'left', cellWidth: 70, fontStyle: 'bold' },
+        2: { halign: 'right', cellWidth: 20 },
+        3: { halign: 'center', cellWidth: 15 },
+        4: { halign: 'right', cellWidth: 24 },
         5: { halign: 'right', cellWidth: 13 },
-        6: { halign: 'right', cellWidth: 14 },
-        7: { halign: 'right', cellWidth: 23 },
+        6: { halign: 'right', cellWidth: 15 },
+        7: { halign: 'right', cellWidth: 26, fontStyle: 'bold' },
       },
-      margin: { left: 10, right: 10, bottom: 45 },
-      styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2, textColor: [25, 25, 25] },
+      margin: { left: mX, right: mX, bottom: 42 },
+      styles: {
+        font: 'helvetica',
+        fontSize: 8.8,
+        cellPadding: { top: 2.3, bottom: 2.3, left: 1.5, right: 1.5 },
+        textColor: [15, 15, 15],
+      },
       didDrawPage: (data) => {
         if (data.pageNumber > 1) {
           drawHeader();
@@ -658,8 +747,8 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     ivaBuckets[activeKey] = Math.max(0, ivaBuckets[activeKey] + (ivaTotal - sumBuckets));
   }
 
-  const footerY = 256;
-  const boxH = isTypeA ? 58 : 36;
+  const footerY = 260;
+  const boxH = isTypeA ? 60 : 38;
   const targetBoxY = footerY - 3 - boxH;
   const finalY = (doc as any).lastAutoTable?.finalY || 120;
 
@@ -671,21 +760,21 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
   const boxY = targetBoxY;
   doc.setDrawColor(35, 35, 35);
   doc.setLineWidth(0.35);
-  doc.rect(10, boxY, pW - 20, boxH);
+  doc.rect(mX, boxY, boxFullW, boxH);
 
   if (isTypeA) {
     // Línea superior central "Importe Otros Tributos: $" igual a la factura modelo
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
+    doc.setFontSize(8.4);
     doc.setTextColor(25, 25, 25);
     doc.text('Importe Otros Tributos: $', 92, boxY + 8, { align: 'right' });
     doc.text(fmtArs(percepciones), 114, boxY + 8, { align: 'right' });
 
     // Columna derecha con el desglose completo de alícuotas de IVA
     const labelX = 162;
-    const valX = 197;
-    let rowY = boxY + 15;
-    const stepY = 4.6;
+    const valX = pW - mX - 3; // 200mm
+    let rowY = boxY + 15.5;
+    const stepY = 4.9;
 
     const breakdownRows: { label: string; value: string; isTotal?: boolean }[] = [
       { label: 'Importe Neto Gravado: $', value: fmtArs(subtotal) },
@@ -701,7 +790,7 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
 
     breakdownRows.forEach((r) => {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(r.isTotal ? 9.5 : 8);
+      doc.setFontSize(r.isTotal ? 10.5 : 8.8);
       doc.setTextColor(20, 20, 20);
       doc.text(r.label, labelX, rowY, { align: 'right' });
       doc.text(r.value, valX, rowY, { align: 'right' });
@@ -710,26 +799,26 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
   } else {
     // Comprobante B: Transparencia Fiscal (Ley 27.743) a la izquierda + Subtotal / Otros Tributos / Total a la derecha
     doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7.8);
     doc.setTextColor(60, 60, 60);
-    doc.text('Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)', 14, boxY + 8);
+    doc.text('Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)', mX + 4, boxY + 8);
     doc.setFont('helvetica', 'bold');
-    doc.text(`IVA Contenido: $ ${fmtArs(ivaTotal)}`, 14, boxY + 13);
+    doc.text(`IVA CONTENIDO: $ ${fmtArs(ivaTotal)}`, mX + 4, boxY + 13.5);
 
     const labelX = 162;
-    const valX = 197;
+    const valX = pW - mX - 3;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
+    doc.setFontSize(8.8);
     doc.setTextColor(20, 20, 20);
-    doc.text('Subtotal: $', labelX, boxY + 14, { align: 'right' });
-    doc.text(fmtArs(subtotal + ivaTotal), valX, boxY + 14, { align: 'right' });
+    doc.text('Subtotal: $', labelX, boxY + 14.5, { align: 'right' });
+    doc.text(fmtArs(subtotal + ivaTotal), valX, boxY + 14.5, { align: 'right' });
 
-    doc.text('Importe Otros Tributos: $', labelX, boxY + 20, { align: 'right' });
-    doc.text(fmtArs(percepciones), valX, boxY + 20, { align: 'right' });
+    doc.text('Importe Otros Tributos: $', labelX, boxY + 21, { align: 'right' });
+    doc.text(fmtArs(percepciones), valX, boxY + 21, { align: 'right' });
 
-    doc.setFontSize(9.8);
-    doc.text('Importe Total: $', labelX, boxY + 28, { align: 'right' });
-    doc.text(fmtArs(total), valX, boxY + 28, { align: 'right' });
+    doc.setFontSize(10.5);
+    doc.text('Importe Total: $', labelX, boxY + 29.5, { align: 'right' });
+    doc.text(fmtArs(total), valX, boxY + 29.5, { align: 'right' });
   }
 
   // Leyendas informativas en el margen inferior izquierdo de la caja (USD opcional, cotización y Monotributo)
@@ -737,38 +826,34 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
   const montoUsdFactura = cotizacion > 0 ? total / cotizacion : 0;
 
   let leftInfoY = boxY + boxH - 5;
-  doc.setFontSize(7);
+  doc.setFontSize(7.8);
   doc.setFont('helvetica', 'italic');
-  doc.setTextColor(110, 110, 110);
-  doc.text(`Cotización USD de referencia: $${fmtArs(cotizacion)}`, 14, leftInfoY);
-  leftInfoY -= 4.2;
+  doc.setTextColor(95, 95, 95);
+  doc.text(`COTIZACIÓN USD DE REFERENCIA: $${fmtArs(cotizacion)}`, mX + 4, leftInfoY);
+  leftInfoY -= 4.8;
 
   if (mostrarMontoUsd) {
-    doc.setFontSize(7.5);
+    doc.setFontSize(8.4);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(50, 50, 50);
-    doc.text(`Monto en USD de factura: $${fmtArs(montoUsdFactura)}`, 14, leftInfoY);
-    leftInfoY -= 4.8;
+    doc.setTextColor(35, 35, 35);
+    doc.text(`MONTO EN USD DE FACTURA: $${fmtArs(montoUsdFactura)}`, mX + 4, leftInfoY);
+    leftInfoY -= 5.2;
   }
 
   if (isTypeA && sale.client?.condicion_iva === 'MONOTRIBUTO') {
-    doc.setFontSize(6.3);
+    doc.setFontSize(6.5);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(90, 90, 90);
-    doc.text(
-      'Pequeños Contribuyentes de la Ley Nº 27.618',
-      14,
-      leftInfoY
-    );
+    doc.text('Pequeños Contribuyentes de la Ley Nº 27.618', mX + 4, leftInfoY);
     doc.text(
       'computado a efectos del Régimen de Sostenimiento e Inclusión Fiscal para',
-      14,
-      leftInfoY - 3
+      mX + 4,
+      leftInfoY - 3.2
     );
     doc.text(
       'El crédito fiscal discriminado en el presente comprobante, sólo podrá ser',
-      14,
-      leftInfoY - 6
+      mX + 4,
+      leftInfoY - 6.4
     );
   }
 
@@ -791,11 +876,11 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     doc.setPage(pageIdx);
 
     if (qrDataUrl) {
-      doc.addImage(qrDataUrl, 'PNG', 10, footerY, 28, 28);
+      doc.addImage(qrDataUrl, 'PNG', mX, footerY, 28, 28);
     }
 
     // Marca oficial ARCA a la derecha del QR
-    const arcaX = 41;
+    const arcaX = mX + 31;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15.5);
     doc.setTextColor(35, 35, 35);
@@ -808,12 +893,12 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
     doc.text('Y CONTROL ADUANERO', arcaX, footerY + 12.4);
 
     doc.setFont('helvetica', 'bolditalic');
-    doc.setFontSize(8.5);
+    doc.setFontSize(8.8);
     doc.setTextColor(25, 25, 25);
     doc.text('Comprobante Autorizado', arcaX, footerY + 18.5);
 
     doc.setFont('helvetica', 'bolditalic');
-    doc.setFontSize(6.2);
+    doc.setFontSize(6.3);
     doc.setTextColor(40, 40, 40);
     doc.text(
       'Esta Agencia no se responsabiliza por los datos ingresados en el detalle de la operación',
@@ -823,24 +908,24 @@ async function renderArcaOfficialPDF(opts: RenderArcaOptions) {
 
     // Numeración central de páginas
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
+    doc.setFontSize(9);
     doc.setTextColor(25, 25, 25);
-    doc.text(`Pág. ${pageIdx}/${totalPages}`, centerX, footerY + 4.5, { align: 'center' });
+    doc.text(`Pág. ${pageIdx}/${totalPages}`, centerX, footerY + 4.8, { align: 'center' });
 
     // CAE y Fecha de Vencimiento a la derecha
-    doc.setFontSize(8.8);
+    doc.setFontSize(9.4);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(20, 20, 20);
-    doc.text(cae || '—', pW - 10, footerY + 6, { align: 'right' });
+    doc.text(cae || '—', pW - mX, footerY + 6.2, { align: 'right' });
     const caeValWidth = doc.getTextWidth(cae || '—');
     doc.setFont('helvetica', 'bold');
-    doc.text('CAE N°: ', pW - 10 - caeValWidth, footerY + 6, { align: 'right' });
+    doc.text('CAE N°: ', pW - mX - caeValWidth, footerY + 6.2, { align: 'right' });
 
     doc.setFont('helvetica', 'normal');
-    doc.text(vtoCaeStr, pW - 10, footerY + 11.5, { align: 'right' });
+    doc.text(vtoCaeStr, pW - mX, footerY + 12, { align: 'right' });
     const vtoValWidth = doc.getTextWidth(vtoCaeStr);
     doc.setFont('helvetica', 'bold');
-    doc.text('Fecha de Vto. de CAE: ', pW - 10 - vtoValWidth, footerY + 11.5, { align: 'right' });
+    doc.text('Fecha de Vto. de CAE: ', pW - mX - vtoValWidth, footerY + 12, { align: 'right' });
   }
 
   doc.save(fileName);
@@ -1132,7 +1217,7 @@ export const generateAccountStatementPDF = (
   summaryY += 6;
 
   if (showInternal) {
-    doc.text('Saldo Interno (Remitos):', pageWidth - 85, summaryY);
+    doc.text('Saldo Interno (Presupuestos):', pageWidth - 85, summaryY);
     doc.text(`$${Number(client.saldo_interno || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, pageWidth - 15, summaryY, { align: 'right' });
     summaryY += 6;
   }
@@ -1149,10 +1234,15 @@ export const generateAccountStatementPDF = (
     const isAFavor = t.tipo_original === 'A_FAVOR' || t.tipo === 'A_FAVOR';
     const isAnulada = t.estado_factura === 'ANULADA';
     const isDebt = !isAFavor && (t.tipo === 'FACTURACIÓN' || (t.tipo === 'COBRO' && Number(t.monto_ars) < 0));
+    const isPresupuesto = String(t.tipo_comprobante || '').toLowerCase() === 'remito';
+    const tipoLabel = isPresupuesto ? 'PRESUPUESTO' : (t.tipo_comprobante || 'FACTURA');
+    const nroLabel = isPresupuesto
+      ? formatPresupuestoCode(t.nro_comprobante, t.id)
+      : (t.nro_comprobante ? `N° ${t.nro_comprobante}` : `#${String(t.id).padStart(5, '0')}`);
     const concept = t.tipo === 'FACTURACIÓN'
-      ? `${t.tipo_comprobante || 'FACTURA'} ${t.nro_comprobante ? `N° ${t.nro_comprobante}` : `#${String(t.id).padStart(5, '0')}`}${isAnulada ? ' (ANULADA)' : ''}`
-      : (t.referencia && t.referencia.trim() !== '' ? t.referencia : (isAFavor ? 'SALDO A FAVOR' : isDebt ? 'CARGA DE DEUDA' : 'COBRO REGISTRADO'));
-    const detail = t.tipo_comprobante || (isAFavor ? 'CRÉDITO EN CUENTA' : t.tipo === 'COBRO' ? (['SALDO_PREVIO', 'AJUSTE_SALDO'].includes(t.metodo_pago) ? 'AJUSTE SALDO' : t.metodo_pago) : '—');
+      ? `${tipoLabel} ${nroLabel}${isAnulada ? ' (ANULADO)' : ''}`
+      : (t.referencia && t.referencia.trim() !== '' ? t.referencia.replace(/remito(\s+interno)?/gi, 'Presupuesto').replace(/\bREM-/gi, 'PRE-') : (isAFavor ? 'SALDO A FAVOR' : isDebt ? 'CARGA DE DEUDA' : 'COBRO REGISTRADO'));
+    const detail = isPresupuesto ? 'PRESUPUESTO' : (t.tipo_comprobante || (isAFavor ? 'CRÉDITO EN CUENTA' : t.tipo === 'COBRO' ? (['SALDO_PREVIO', 'AJUSTE_SALDO'].includes(t.metodo_pago) ? 'AJUSTE SALDO' : t.metodo_pago) : '—'));
     const debe = isAnulada
       ? '$0,00 (NC)'
       : isDebt

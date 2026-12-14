@@ -295,18 +295,18 @@ export const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               saldoInternoNum < -0.05 ? 'border-amber-300' : 'border-slate-200'
             }`}
           >
-            <p className="text-sm font-extrabold text-slate-700">Saldo Interno (Remitos)</p>
+            <p className="text-sm font-extrabold text-slate-700">Saldo Interno (Presupuestos)</p>
             {saldoInternoNum < -0.05 ? (
               <>
                 <p className="text-2xl sm:text-3xl font-black font-mono text-amber-800 mt-1.5">
                   Debe {formatPesos(saldoInternoNum)}
                 </p>
-                <p className="text-sm text-slate-600 mt-1">Remitos o gestión pendientes</p>
+                <p className="text-sm text-slate-600 mt-1">Presupuestos pendientes de cobro</p>
               </>
             ) : (
               <>
                 <p className="text-2xl sm:text-3xl font-black text-slate-800 mt-1.5">Al día</p>
-                <p className="text-sm text-slate-600 mt-1">Sin remitos pendientes ($0,00)</p>
+                <p className="text-sm text-slate-600 mt-1">Sin presupuestos pendientes ($0,00)</p>
               </>
             )}
           </div>

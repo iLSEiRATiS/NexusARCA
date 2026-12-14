@@ -154,7 +154,7 @@ export const ClientPaymentModal: React.FC<ClientPaymentModalProps> = ({
             <div className="text-right">
               {isManagementUnlocked ? (
                 <>
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Remitos / Gestión</span>
+                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">Presupuestos</span>
                   <span className="text-xl font-black text-slate-900">
                     ${deudaInterno.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>

@@ -25,7 +25,7 @@ import { clientService } from '../services/clientService';
 import { currencyService } from '../services/currencyService';
 import { generateSalePDF } from '../services/pdfService';
 import api from '../services/api';
-import { parseArgNumber } from '../utils/format';
+import { parseArgNumber, formatPresupuestoCode } from '../utils/format';
 import type { ParsedCsvResult } from '../utils/csvParser';
 import { usePrivacy } from '../context/PrivacyContext';
 import { SaleCartTable, type CartItem } from '../components/sales/SaleCartTable';
@@ -390,8 +390,9 @@ const NewSalePage = () => {
               {isFiscal ? '¡Factura Autorizada por ARCA!' : '¡Presupuesto Emitido!'}
             </h1>
             <p className="text-emerald-100 text-base font-semibold">
-              {emittedSale.tipo_comprobante === 'Remito' ? 'Presupuesto' : emittedSale.tipo_comprobante}
-              {emittedSale.nro_comprobante ? ` N° ${emittedSale.nro_comprobante}` : ''}
+              {emittedSale.tipo_comprobante === 'Remito'
+                ? `Presupuesto N° ${formatPresupuestoCode(emittedSale.nro_comprobante, emittedSale.id)}`
+                : `${emittedSale.tipo_comprobante}${emittedSale.nro_comprobante ? ` N° ${emittedSale.nro_comprobante}` : ''}`}
             </p>
           </div>
 
@@ -448,7 +449,7 @@ const NewSalePage = () => {
                 className="w-full bg-blue-600 hover:bg-blue-700 text-white py-4 px-6 rounded-lg font-black text-lg flex items-center justify-center gap-3 shadow-md transition-all cursor-pointer"
               >
                 <FileDown size={24} />
-                Descargar / Imprimir {isFiscal ? 'Factura PDF' : 'Comprobante PDF'}
+                Descargar / Imprimir {isFiscal ? 'Factura PDF' : 'Presupuesto PDF'}
               </button>
 
               {remitoInterno && (
@@ -774,12 +775,12 @@ const NewSalePage = () => {
                   <div className="min-w-0">
                     <p className="text-sm font-extrabold text-slate-900">
                       {tipoComprobante === 'Remito'
-                        ? 'Mostrar monto en USD y cotización en el REM'
+                        ? 'Mostrar monto en USD y cotización en el Presupuesto'
                         : 'Mostrar monto en USD en la factura'}
                     </p>
                     <p className="text-xs text-slate-600">
                       {tipoComprobante === 'Remito'
-                        ? 'Imprime el precio total en dólares y el dólar tomado en el PDF del remito'
+                        ? 'Imprime el precio total en dólares y el dólar tomado en el PDF del presupuesto'
                         : 'Imprime “Monto en USD de factura” arriba de la cotización de referencia'}
                     </p>
                   </div>
@@ -958,7 +959,7 @@ const NewSalePage = () => {
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-600 font-semibold">Comprobante:</span>
                   <span className="font-extrabold text-blue-700">
-                    {tipoComprobante === 'Remito' ? 'Presupuesto (REM sin IVA)' : tipoComprobante}
+                    {tipoComprobante === 'Remito' ? 'Presupuesto (sin IVA)' : tipoComprobante}
                   </span>
                 </div>
                 <div className="flex justify-between gap-4">

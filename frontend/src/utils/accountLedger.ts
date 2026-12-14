@@ -1,3 +1,5 @@
+import { formatPresupuestoCode } from './format';
+
 export interface DocumentClassification {
   title: string;
   caracter: 'FISCAL' | 'INTERNO' | 'MIXTO' | 'FAVOR';
@@ -43,8 +45,10 @@ export function getDocumentClassification(item: any): DocumentClassification {
 
     const isRemito =
       tipo.toLowerCase().includes('remito') ||
+      tipo.toLowerCase().includes('presupuesto') ||
       nro.toLowerCase().startsWith('dif-') ||
       nro.toLowerCase().startsWith('rem-') ||
+      nro.toLowerCase().startsWith('pre-') ||
       (Number(item.monto_no_facturado_ars) > 0 && Number(item.monto_facturado_ars || 0) === 0) ||
       item.tipo === 'INTERNO';
 
@@ -62,15 +66,15 @@ export function getDocumentClassification(item: any): DocumentClassification {
     }
 
     if (isRemito) {
-      const displayNro = nro || (item.rawId || item.id ? String(item.rawId || item.id).replace(/\D/g, '').padStart(5, '0') : '');
-      const title = displayNro ? `Remito Interno N° ${displayNro}` : 'Remito Interno';
+      const cleanPreCode = formatPresupuestoCode(nro || null, item.rawId || item.id);
+      const title = cleanPreCode ? `Presupuesto N° ${cleanPreCode}` : 'Presupuesto';
       return {
         title,
         caracter: 'INTERNO',
-        caracterLabel: 'INTERNO',
-        subtitle: 'Comprobante de Gestión Interna',
+        caracterLabel: 'PRESUPUESTO',
+        subtitle: 'Presupuesto (Sin IVA)',
         cae: null,
-        nroComprobante: nro || null,
+        nroComprobante: cleanPreCode || nro || null,
       };
     }
 
@@ -202,13 +206,13 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
       list.push({
         id: `saldo-interno-${c.id || 'general'}`,
         rawId: c.id,
-        label: `[INTERNO] Saldo Remitos / Gestión Pendiente`,
-        displayTitle: 'Saldo Remitos / Gestión Pendiente',
+        label: `[PRESUPUESTOS] Saldo Presupuestos Pendiente`,
+        displayTitle: 'Saldo Presupuestos Pendiente',
         classification: {
-          title: 'Saldo Remitos / Gestión Pendiente',
+          title: 'Saldo Presupuestos Pendiente',
           caracter: 'INTERNO',
-          caracterLabel: 'INTERNO',
-          subtitle: 'Saldo de Remitos y Gestión',
+          caracterLabel: 'PRESUPUESTOS',
+          subtitle: 'Saldo de Presupuestos',
           cae: null,
           nroComprobante: null,
         },
@@ -380,24 +384,28 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
           } else if (ref.includes(`#${padId}`)) {
             isMatch = true;
           } else if (nroComp) {
-            // Si nroComp tiene prefijo alfanumérico (ej. "rem-20", "dif-15") o formato 8 dígitos ("00000020")
+            const normalizedPre = formatPresupuestoCode(nroComp, idStr).toLowerCase();
+            // Si nroComp tiene prefijo alfanumérico (ej. "pre-00020", "rem-20", "dif-15") o formato 8 dígitos ("00000020")
             const exactNroRegex = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(nroComp)}(?:$|[^0-9])`, 'i');
-            if (exactNroRegex.test(ref)) {
+            const exactPreRegex = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(normalizedPre)}(?:$|[^0-9])`, 'i');
+            if (exactNroRegex.test(ref) || exactPreRegex.test(ref)) {
               isMatch = true;
-            } else if (cleanNroComp && /^\d+$/.test(cleanNroComp)) {
-              // Solo matchear el número sin ceros si viene precedido por una palabra clave de comprobante (evita matchear "20" en año "2026" o cheques)
-              const contextualNroRegex = new RegExp(
-                `(?:factura[^0-9]*|remito[^0-9]*|comp(?:robante)?[^0-9]*|n°\\s*|nro\\.?\\s*|#|rem-|dif-)(?:\\d{1,5}-)?0*${escapeRegex(cleanNroComp)}(?:$|[^0-9])`,
-                'i'
-              );
-              if (contextualNroRegex.test(ref)) {
-                isMatch = true;
+            } else {
+              const digitsOnly = cleanNroComp.replace(/^(?:rem|dif|pre)[-\s]*0*/i, '');
+              if (digitsOnly && /^\d+$/.test(digitsOnly)) {
+                const contextualNroRegex = new RegExp(
+                  `(?:factura[^0-9]*|presupuesto[^0-9]*|remito[^0-9]*|comp(?:robante)?[^0-9]*|n°\\s*|nro\\.?\\s*|#|pre-|rem-|dif-)(?:\\d{1,5}-)?0*${escapeRegex(digitsOnly)}(?:$|[^0-9])`,
+                  'i'
+                );
+                if (contextualNroRegex.test(ref)) {
+                  isMatch = true;
+                }
               }
             }
           }
         } else {
           const debtRef = (d.rawItem.referencia || '').toLowerCase().trim();
-          const numMatch = debtRef.match(/(?:n°|nro\.?|#|rem-|r-)\s*([a-z0-9-]+)/i) || debtRef.match(/\b(\d{3,})\b/);
+          const numMatch = debtRef.match(/(?:n°|nro\.?|#|pre-|rem-|r-)\s*([a-z0-9-]+)/i) || debtRef.match(/\b(\d{3,})\b/);
 
           if (numMatch && numMatch[1]) {
             const token = escapeRegex(numMatch[1]);
@@ -444,7 +452,11 @@ export function processClientLedger(client: any, clientDetails: any): LedgerResu
 
       // Si el pago ya traía una referencia explícita a un comprobante específico distinto (ej. Factura A 00000038), no derramarlo en otras facturas distintas
       const payRef = (p.rawItem.referencia || '').toLowerCase();
-      const hasSpecificDocRef = payRef.includes('factura') || payRef.includes('remito') || payRef.includes('#');
+      const hasSpecificDocRef =
+        payRef.includes('factura') ||
+        payRef.includes('presupuesto') ||
+        payRef.includes('remito') ||
+        payRef.includes('#');
       if (hasSpecificDocRef && p.montoAsignado > 0.01) {
         continue;
       }

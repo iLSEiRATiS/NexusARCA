@@ -266,7 +266,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               {isManagementUnlocked && (
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                    Saldo Interno (Deuda remitos en ARS)
+                    Saldo Interno (Deuda presupuestos en ARS)
                   </label>
                   <input
                     type="text"

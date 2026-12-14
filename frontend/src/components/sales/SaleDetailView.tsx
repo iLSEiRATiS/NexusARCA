@@ -12,7 +12,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { generateSalePDF, generateCreditNotePDF } from '../../services/pdfService';
-import { formatArgDateTime, formatCalendarDate } from '../../utils/format';
+import { formatArgDateTime, formatCalendarDate, formatPresupuestoCode } from '../../utils/format';
 import { usePrivacy } from '../../context/PrivacyContext';
 
 interface SaleDetailViewProps {
@@ -62,12 +62,12 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
   const cotizacion = Number(sale.cotizacion_dolar_usada || 0);
 
   const comprobanteTitle = isRemito
-    ? `Presupuesto ${sale.nro_comprobante || `REM-${String(sale.id).padStart(5, '0')}`}`
+    ? `Presupuesto N° ${formatPresupuestoCode(sale.nro_comprobante, sale.id)}`
     : sale.nro_comprobante
       ? `${sale.tipo_comprobante || 'Comprobante'} N° ${sale.nro_comprobante}`
       : `${sale.tipo_comprobante || 'Comprobante'} #${String(sale.id).padStart(5, '0')}`;
 
-  const effectiveBackLabel = backLabel || (isRemito ? 'Volver a Presupuestos (REM)' : 'Volver a Facturas ARCA');
+  const effectiveBackLabel = backLabel || (isRemito ? 'Volver a Presupuestos' : 'Volver a Facturas ARCA');
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -99,7 +99,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
                 </span>
               ) : isRemitoEmitido ? (
                 <span className="px-3 py-1 rounded-md bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1">
-                  <CheckCircle2 size={14} /> REM Emitido
+                  <CheckCircle2 size={14} /> Presupuesto Emitido
                 </span>
               ) : (
                 <span className="px-3 py-1 rounded-md bg-amber-500 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1">
@@ -125,7 +125,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
               className="flex-1 md:flex-none bg-blue-600 hover:bg-blue-700 text-white px-5 py-3.5 rounded-lg font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer"
             >
               <FileDown size={18} />
-              Descargar {isAutorizada ? 'Factura PDF' : isRemito ? 'Presupuesto REM PDF' : 'Comprobante PDF'}
+              Descargar {isAutorizada ? 'Factura PDF' : isRemito ? 'Presupuesto PDF' : 'Comprobante PDF'}
             </button>
 
             {isAnulada && sale.cae_nota_credito && (
@@ -150,7 +150,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
             <div>
               <p className="text-base font-black text-red-900">
                 {isRemito
-                  ? 'Este comprobante REM fue anulado'
+                  ? 'Este presupuesto fue anulado'
                   : 'Esta factura fue anulada con Nota de Crédito'}
               </p>
               <p className="text-sm text-red-800 mt-0.5">
@@ -176,7 +176,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
               </p>
               <p className="text-sm text-amber-900 mt-0.5">
                 {isManagementUnlocked
-                  ? 'Podés autorizarla ante ARCA o convertirla en Remito Interno ahora mismo.'
+                  ? 'Podés autorizarla ante ARCA o convertirla en Presupuesto ahora mismo.'
                   : 'Podés autorizarla ante ARCA ahora mismo.'}
               </p>
             </div>
@@ -243,7 +243,7 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
             <div>
               <span className="text-slate-600 block text-xs font-bold">Tipo de comprobante</span>
               <span className="font-extrabold text-slate-900">
-                {isRemito ? 'Presupuesto (REM sin IVA)' : sale.tipo_comprobante || 'Comprobante'}
+                {isRemito ? 'Presupuesto (sin IVA)' : sale.tipo_comprobante || 'Comprobante'}
               </span>
             </div>
             {!isRemito && (
@@ -376,14 +376,14 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
         </div>
       )}
 
-      {/* Zona segura de anulación de Presupuesto REM */}
+      {/* Zona segura de anulación de Presupuesto */}
       {canAnnulRemito && (
         <div className="bg-red-50/70 border border-red-200 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertTriangle size={22} className="text-red-600 shrink-0 mt-0.5" />
             <div>
               <p className="text-base font-extrabold text-red-900">
-                ¿Necesitás anular este Presupuesto (REM)?
+                ¿Necesitás anular este Presupuesto?
               </p>
               <p className="text-sm text-red-800 mt-0.5">
                 Se marcará como anulado y se descontará del saldo interno del cliente.
@@ -400,12 +400,12 @@ export const SaleDetailView: React.FC<SaleDetailViewProps> = ({
             {isAnnulRemitoPending ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                Anulando REM...
+                Anulando Presupuesto...
               </>
             ) : (
               <>
                 <XCircle size={16} />
-                Anular Presupuesto REM
+                Anular Presupuesto
               </>
             )}
           </button>

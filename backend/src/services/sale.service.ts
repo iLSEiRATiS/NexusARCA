@@ -72,7 +72,7 @@ export class SaleService {
     if (mode === 'ARCA' && !hasCustomPrices && target_monto_interno > 0 && subtotal_original_ars > 0) {
       if (target_monto_interno >= subtotal_original_ars - 0.01) {
         throw new AppError(
-          'El monto interno no puede ser igual o mayor al subtotal neto de una Factura Oficial ARCA. Si toda la venta es interna, seleccione "Remito Interno".',
+          'El monto interno no puede ser igual o mayor al subtotal neto de una Factura Oficial ARCA. Si toda la operación es un presupuesto sin IVA, seleccione "Presupuesto".',
           400
         );
       }
@@ -220,7 +220,7 @@ export class SaleService {
       updateData = {
         ...updateData,
         tipo_comprobante: 'Remito',
-        nro_comprobante: sale.nro_comprobante || `REM-${saleId}`,
+        nro_comprobante: sale.nro_comprobante || `PRE-${String(saleId).padStart(5, '0')}`,
         estado_factura: 'FACTURADO',
         monto_facturado_ars: 0,
         monto_no_facturado_ars: total_real_ars,
@@ -248,7 +248,7 @@ export class SaleService {
           remitoInterno = await tx.sale.create({
             data: {
               client_id: sale.client_id,
-              nro_comprobante: `REM-${saleId}`,
+              nro_comprobante: `PRE-${String(saleId).padStart(5, '0')}`,
               total_real_ars: diferencial_neto,
               cotizacion_dolar_usada: safeCotizacion,
               mostrar_monto_usd:
@@ -542,6 +542,8 @@ export class SaleService {
           tipo_comprobante: 'Remito',
           estado_factura: 'FACTURADO',
           OR: [
+            { nro_comprobante: `PRE-${String(saleId).padStart(5, '0')}` },
+            { nro_comprobante: `PRE-${saleId}` },
             { nro_comprobante: `REM-${saleId}` },
             { nro_comprobante: `DIF-${saleId}` },
             {
@@ -589,7 +591,7 @@ export class SaleService {
   }
 
   /**
-   * Anula un comprobante REM (no fiscal) revirtiendo el saldo interno del cliente.
+   * Anula un Presupuesto (no fiscal) revirtiendo el saldo interno del cliente.
    */
   static async annulRemito(saleId: number) {
     const sale = await prisma.sale.findUnique({
@@ -597,12 +599,12 @@ export class SaleService {
       include: { client: true, items: true }
     });
 
-    if (!sale) throw new AppError('Comprobante REM no encontrado', 404);
+    if (!sale) throw new AppError('Presupuesto no encontrado', 404);
     if (sale.tipo_comprobante !== 'Remito' || sale.cae) {
       throw new AppError('Las facturas oficiales deben anularse mediante Nota de Crédito ARCA', 400);
     }
     if (sale.estado_factura === 'ANULADA') {
-      throw new AppError('El comprobante REM ya se encuentra anulado', 400);
+      throw new AppError('El presupuesto ya se encuentra anulado', 400);
     }
 
     return await prisma.$transaction(async (tx) => {

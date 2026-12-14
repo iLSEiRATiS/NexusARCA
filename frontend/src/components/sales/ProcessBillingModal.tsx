@@ -97,9 +97,9 @@ export const ProcessBillingModal = ({
     onSuccess: (resData: any) => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['clients'] });
-      toast.success(billingParams.mode === 'ARCA' ? '✅ FACTURA AUTORIZADA EXITOSAMENTE' : 'CONVERTIDO A REMITO');
+      toast.success(billingParams.mode === 'ARCA' ? '✅ FACTURA AUTORIZADA EXITOSAMENTE' : 'PRESUPUESTO EMITIDO');
       if (resData?.remito_interno) {
-        toast.info(`REMITO / GESTIÓN COMERCIAL N° ${resData.remito_interno.nro_comprobante} GENERADO POR $${Number(resData.remito_interno.total_real_ars).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`);
+        toast.info(`PRESUPUESTO N° ${resData.remito_interno.nro_comprobante} GENERADO POR $${Number(resData.remito_interno.total_real_ars).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`);
       }
       onSuccess?.();
       onClose();
@@ -392,10 +392,10 @@ export const ProcessBillingModal = ({
                 </div>
                 <div>
                   <p className={`font-black text-sm uppercase tracking-tight ${billingParams.mode === 'REMITO' ? 'text-slate-900' : 'text-slate-900'}`}>
-                    Remito Interno
+                    Presupuesto
                   </p>
                   <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-1">
-                    Documento operativo de entrega sin envío fiscal a AFIP
+                    Presupuesto sin IVA y sin envío fiscal a AFIP
                   </p>
                 </div>
               </button>
@@ -457,7 +457,7 @@ export const ProcessBillingModal = ({
               <div>
                 <p className="font-bold text-slate-900 text-sm">
                   {billingParams.mode === 'REMITO' && isManagementUnlocked
-                    ? 'Mostrar monto en USD y cotización en el REM'
+                    ? 'Mostrar monto en USD y cotización en el Presupuesto'
                     : 'Mostrar monto en USD en la factura'}
                 </p>
                 <p className="text-xs text-slate-600">

@@ -53,10 +53,10 @@ export const PinAuthModal: React.FC = () => {
               <KeyRound size={20} />
             </div>
             <p className="text-xs font-black text-slate-800 uppercase tracking-tight">
-              Gestión Comercial y Remitos
+              Gestión Comercial y Presupuestos
             </p>
             <p className="text-[11px] text-slate-400 font-semibold leading-relaxed">
-              Ingrese el PIN de autorización para revelar cuentas comerciales y remitos.
+              Ingrese el PIN de autorización para revelar cuentas comerciales y presupuestos.
             </p>
           </div>
 

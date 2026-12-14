@@ -203,7 +203,7 @@ export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
           {isManagementUnlocked && (
             <div className="p-4 bg-white border border-slate-200 shadow-xs">
               <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                Deuda Interna Actual (Remitos / Gestión)
+                Deuda Interna Actual (Presupuestos)
               </span>
               <span className="text-xl font-black text-slate-900">
                 ${deudaInternoActual.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -240,7 +240,7 @@ export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
               {isManagementUnlocked && (
                 <div className="bg-white p-5 border border-slate-200 space-y-3 shadow-xs">
                   <span className="text-xs font-black text-slate-700 uppercase tracking-widest block border-b border-slate-100 pb-2">
-                    Saldo Interno (Remitos / Gestión)
+                    Saldo Interno (Presupuestos)
                   </span>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
                     Nuevo Saldo Pendiente de Deuda (ARS)
@@ -326,20 +326,20 @@ export const ClientBalanceModal: React.FC<ClientBalanceModalProps> = ({
             {isManagementUnlocked && (
               <div className="bg-white p-5 border border-slate-200 space-y-4 shadow-xs">
                 <div className="border-b border-slate-100 pb-2 flex justify-between items-center">
-                  <span className="text-xs font-black text-slate-700 uppercase tracking-widest">Sector Interno (Gestión)</span>
-                  <span className="text-[11px] font-bold text-slate-400 uppercase">Remitos / No Fiscal</span>
+                  <span className="text-xs font-black text-slate-700 uppercase tracking-widest">Sector Interno (Presupuestos)</span>
+                  <span className="text-[11px] font-bold text-slate-400 uppercase">Presupuestos / No Fiscal</span>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
                     <FileText size={13} className="text-slate-400" />
-                    N° de Remito / Comprobante
+                    N° de Presupuesto / Comprobante
                   </label>
                   <input
                     type="text"
                     value={balanceData.nro_remito}
                     onChange={(e) => setBalanceData({ ...balanceData, nro_remito: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-200 px-3 py-2.5 font-bold text-slate-900 focus:border-blue-600 outline-none text-xs uppercase"
-                    placeholder="Ej: R-00452"
+                    placeholder="Ej: PRE-00015"
                   />
                 </div>
                 <div>

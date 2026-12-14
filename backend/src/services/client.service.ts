@@ -208,11 +208,12 @@ export class ClientService {
           const trimmedRemito = String(nro_remito).trim();
           const looksLikeVoucherNumber = /^[0-9a-z]{1,6}[-/]?[0-9]+$/i.test(trimmedRemito);
           referenciaInterno =
+            trimmedRemito.toLowerCase().startsWith('presupuesto') ||
             trimmedRemito.toLowerCase().startsWith('remito') ||
             trimmedRemito.toLowerCase().startsWith('comp') ||
             !looksLikeVoucherNumber
               ? trimmedRemito
-              : `Remito N° ${trimmedRemito}`;
+              : `Presupuesto N° ${trimmedRemito}`;
         }
 
         let fechaPagoInterno = parseDateWithTime(fecha_remito);

@@ -8,6 +8,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { generateSalePDF } from '../../services/pdfService';
+import { formatPresupuestoCode } from '../../utils/format';
 
 interface SalesTableProps {
   sales: any[];
@@ -93,7 +94,11 @@ export const SalesTable = ({
                         {getTipoLabel(sale.tipo_comprobante)}
                       </span>
                       <span className="font-mono font-black text-slate-900 text-sm">
-                        {sale.nro_comprobante ? `N° ${sale.nro_comprobante}` : `#${String(sale.id).padStart(5, '0')}`}
+                        {sale.tipo_comprobante === 'Remito'
+                          ? `N° ${formatPresupuestoCode(sale.nro_comprobante, sale.id)}`
+                          : sale.nro_comprobante
+                            ? `N° ${sale.nro_comprobante}`
+                            : `#${String(sale.id).padStart(5, '0')}`}
                       </span>
                     </div>
                     <div className="text-sm text-slate-600 mt-1">
@@ -194,7 +199,11 @@ export const SalesTable = ({
                       {getTipoLabel(sale.tipo_comprobante)}
                     </span>
                     <span className="font-mono font-black text-slate-900 text-sm">
-                      {sale.nro_comprobante ? `N° ${sale.nro_comprobante}` : `#${String(sale.id).padStart(5, '0')}`}
+                      {sale.tipo_comprobante === 'Remito'
+                        ? `N° ${formatPresupuestoCode(sale.nro_comprobante, sale.id)}`
+                        : sale.nro_comprobante
+                          ? `N° ${sale.nro_comprobante}`
+                          : `#${String(sale.id).padStart(5, '0')}`}
                     </span>
                   </div>
                   <p className="font-black text-slate-900 text-base mt-1.5 leading-tight">

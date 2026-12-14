@@ -29,7 +29,7 @@ import { clientService } from '../services/clientService';
 import { currencyService } from '../services/currencyService';
 import api from '../services/api';
 import { usePrivacy } from '../context/PrivacyContext';
-import { getLocalDateString } from '../utils/format';
+import { getLocalDateString, formatPresupuestoCode } from '../utils/format';
 
 const formatPesos = (val: number, decimals = 0) =>
   `$${Number(val || 0).toLocaleString('es-AR', {
@@ -385,7 +385,7 @@ const Dashboard = () => {
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-extrabold text-slate-700">Por Cobrar (Presupuestos REM)</span>
+              <span className="text-sm font-extrabold text-slate-700">Por Cobrar (Presupuestos)</span>
               <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
                 <Clock size={19} />
               </div>
@@ -399,8 +399,8 @@ const Dashboard = () => {
             </p>
             <p className="text-sm text-slate-600 pt-2 border-t border-slate-100">
               {kpis.internoDebtorsCount === 0
-                ? 'Sin REM pendientes de cobro'
-                : `${kpis.internoDebtorsCount} ${kpis.internoDebtorsCount === 1 ? 'cliente con REM pendiente' : 'clientes con REM pendientes'}`}
+                ? 'Sin presupuestos pendientes de cobro'
+                : `${kpis.internoDebtorsCount} ${kpis.internoDebtorsCount === 1 ? 'cliente con presupuesto pendiente' : 'clientes con presupuestos pendientes'}`}
             </p>
           </div>
         ) : (
@@ -544,7 +544,7 @@ const Dashboard = () => {
                       )}
                       {isManagementUnlocked && c.deudaInterno > 0 && (
                         <p className="font-mono font-bold text-sm text-amber-800">
-                          Remitos: {formatPesos(c.deudaInterno, 2)}
+                          Presupuestos: {formatPesos(c.deudaInterno, 2)}
                         </p>
                       )}
                     </div>
@@ -598,12 +598,16 @@ const Dashboard = () => {
                           {s.client?.razon_social || 'Consumidor Final'}
                         </span>
                         <span className="text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-md">
-                          {s.tipo_comprobante === 'Remito' ? 'Presupuesto REM' : s.tipo_comprobante}
+                          {s.tipo_comprobante === 'Remito' ? 'Presupuesto' : s.tipo_comprobante}
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5">
                         {new Date(s.fecha).toLocaleDateString('es-AR')}
-                        {s.nro_comprobante ? ` · N° ${s.nro_comprobante}` : ''}
+                        {s.tipo_comprobante === 'Remito'
+                          ? ` · N° ${formatPresupuestoCode(s.nro_comprobante, s.id)}`
+                          : s.nro_comprobante
+                            ? ` · N° ${s.nro_comprobante}`
+                            : ''}
                       </p>
                     </div>
                     <div className="text-right shrink-0">

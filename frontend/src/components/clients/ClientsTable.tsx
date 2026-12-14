@@ -94,7 +94,7 @@ export const ClientsTable: React.FC<ClientsTableProps> = ({
               <th className="py-4 px-4">Condición IVA</th>
               <th className="py-4 px-4 text-right">Saldo Fiscal (ARCA)</th>
               {isManagementUnlocked && (
-                <th className="py-4 px-4 text-right">Saldo Interno (Remitos)</th>
+                <th className="py-4 px-4 text-right">Saldo Interno (Presupuestos)</th>
               )}
               <th className="py-4 px-4 text-right">Saldo a Favor</th>
               <th className="py-4 px-6 text-right w-44">Ficha</th>
@@ -228,7 +228,7 @@ export const ClientsTable: React.FC<ClientsTableProps> = ({
 
                 {isManagementUnlocked && (
                   <div>
-                    <span className="text-xs font-bold text-slate-600 block">Remitos</span>
+                    <span className="text-xs font-bold text-slate-600 block">Presupuestos</span>
                     <span className={`font-mono font-black text-sm ${internoNum < -0.05 ? 'text-amber-800' : 'text-slate-700'}`}>
                       {internoNum < -0.05 ? `Debe ${formatPesos(internoNum)}` : 'Al día'}
                     </span>

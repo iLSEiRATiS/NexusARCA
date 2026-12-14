@@ -122,3 +122,30 @@ export const formatCalendarDate = (dateVal: string | Date | undefined | null): s
   return d.toLocaleDateString('es-AR');
 };
 
+/**
+ * Formatea el código de un Presupuesto eliminando cualquier prefijo viejo (REM- o DIF-)
+ * y estandarizándolo como PRE-00001.
+ */
+export const formatPresupuestoCode = (
+  nroComprobante?: string | number | null,
+  fallbackId?: string | number | null
+): string => {
+  const raw = nroComprobante !== undefined && nroComprobante !== null ? String(nroComprobante).trim() : '';
+  if (raw) {
+    const match = raw.match(/^(?:rem|dif|pre)[-\s]*(\d+)$/i);
+    if (match) {
+      return `PRE-${match[1].padStart(5, '0')}`;
+    }
+    if (/^\d+$/.test(raw)) {
+      return `PRE-${raw.padStart(5, '0')}`;
+    }
+    return raw.replace(/^rem[-\s]*/i, 'PRE-').replace(/^dif[-\s]*/i, 'PRE-').toUpperCase();
+  }
+  if (fallbackId !== undefined && fallbackId !== null) {
+    const digits = String(fallbackId).replace(/\D/g, '') || '1';
+    return `PRE-${digits.padStart(5, '0')}`;
+  }
+  return 'PRE-00001';
+};
+
+

@@ -57,11 +57,11 @@ const QuotationsPage = () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       queryClient.invalidateQueries({ queryKey: ['client'] });
       setRemToAnnul(null);
-      toast.success('Comprobante REM anulado y saldo interno revertido');
+      toast.success('Presupuesto anulado y saldo interno revertido');
     },
     onError: (err: any) => {
       setRemToAnnul(null);
-      toast.error(err.response?.data?.message || 'Error al anular comprobante REM');
+      toast.error(err.response?.data?.message || 'Error al anular presupuesto');
     },
   });
 
@@ -122,10 +122,12 @@ const QuotationsPage = () => {
       const razonSocial = (s.client?.razon_social || '').toLowerCase();
       const cuit = String(s.client?.cuit || '');
       const nro = String(s.nro_comprobante || '').toLowerCase();
+      const normalizedPre = nro.replace(/^rem-/i, 'pre-').replace(/^dif-/i, 'pre-');
       return (
         razonSocial.includes(term) ||
         cuit.includes(term) ||
         nro.includes(term) ||
+        normalizedPre.includes(term) ||
         String(s.id).includes(searchTerm.trim())
       );
     });
@@ -155,7 +157,7 @@ const QuotationsPage = () => {
               Presupuestos
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
-              Listado de comprobantes REM (sin IVA). Hacé clic en cualquiera para ver sus artículos, descargar el PDF o anularlo. Para crear uno nuevo usá el botón azul <strong>+ Nueva Factura</strong> de arriba y elegí <strong>Presupuesto</strong>.
+              Listado de presupuestos emitidos (sin IVA). Hacé clic en cualquiera para ver sus artículos, descargar el PDF o anularlo. Para crear uno nuevo usá el botón azul <strong>+ Nueva Factura</strong> de arriba y elegí <strong>Presupuesto</strong>.
             </p>
           </div>
 
@@ -206,7 +208,7 @@ const QuotationsPage = () => {
               <Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Buscar presupuesto REM por cliente, CUIT o número (ej: REM-13)..."
+                placeholder="Buscar presupuesto por cliente, CUIT o número (ej: PRE-00013)..."
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
@@ -268,7 +270,7 @@ const QuotationsPage = () => {
                 <SalesTable
                   sales={paginatedRems}
                   isLoading={isLoading}
-                  emptyTitle="No se encontraron presupuestos (REM)"
+                  emptyTitle="No se encontraron presupuestos"
                   emptySubtitle="Probá cambiando el filtro de búsqueda o emití uno nuevo desde el botón azul «+ Nueva Factura» eligiendo Presupuesto."
                   onSelectSale={(sale) => {
                     setSelectedRemId(sale.id);
@@ -284,7 +286,7 @@ const QuotationsPage = () => {
                       <strong className="text-slate-900">
                         {Math.min(startIdx + PAGE_SIZE, filteredRems.length)}
                       </strong>{' '}
-                      de <strong className="text-slate-900">{filteredRems.length}</strong> comprobantes REM
+                      de <strong className="text-slate-900">{filteredRems.length}</strong> presupuestos
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -321,15 +323,13 @@ const QuotationsPage = () => {
         </>
       )}
 
-      {/* Modal de Confirmación clara para anular un REM */}
+      {/* Modal de Confirmación clara para anular un Presupuesto */}
       <ConfirmModal
         isOpen={Boolean(remToAnnul)}
-        title="¿ANULAR PRESUPUESTO (REM)?"
+        title="¿ANULAR PRESUPUESTO?"
         message={
           remToAnnul
-            ? `Se anulará el comprobante ${
-                remToAnnul.nro_comprobante || `REM-${String(remToAnnul.id).padStart(5, '0')}`
-              } de ${
+            ? `Se anulará el presupuesto de ${
                 remToAnnul.client?.razon_social || 'el cliente'
               } por ${formatPesos(remToAnnul.total_real_ars)} y se revertirá de su saldo interno. ¿Querés continuar?`
             : ''
@@ -340,7 +340,7 @@ const QuotationsPage = () => {
           }
         }}
         onCancel={() => setRemToAnnul(null)}
-        confirmText="SÍ, ANULAR COMPROBANTE REM"
+        confirmText="SÍ, ANULAR PRESUPUESTO"
         variant="danger"
       />
     </div>
